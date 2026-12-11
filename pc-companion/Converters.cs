@@ -66,6 +66,26 @@ public class BoolToSelectedCircleBackgroundConverter : IValueConverter
         => throw new NotSupportedException();
 }
 
+/// <summary>
+/// Text colour for a pill whose background flips between the teal accent and
+/// a near-transparent dark fill. The light default text is unreadable on
+/// teal (and the dark text equally so off it), so the foreground has to track
+/// the same flag the background does.
+/// </summary>
+public class BoolToSelectedPillTextConverter : IValueConverter
+{
+    private static readonly System.Windows.Media.SolidColorBrush OnAccentBrush =
+        new((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#0B1615"));
+    private static readonly System.Windows.Media.SolidColorBrush OffAccentBrush =
+        new((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#8FB3AC"));
+
+    public object Convert(object? value, Type targetType, object parameter, CultureInfo culture)
+        => value is true ? OnAccentBrush : OffAccentBrush;
+
+    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture)
+        => throw new NotSupportedException();
+}
+
 public class InverseBoolToVisibilityConverter : IValueConverter
 {
     public object Convert(object? value, Type targetType, object parameter, CultureInfo culture)

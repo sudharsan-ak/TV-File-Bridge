@@ -12,6 +12,9 @@ public static class AndroidKeyCode
     public const int Home = 3;
     public const int Menu = 82;
 
+    /// <summary>Backspace on the TV's own text field - used to remove characters the live-typing box has already sent, since `input text` can only add.</summary>
+    public const int Del = 67;
+
     public const int MediaPlayPause = 85;
     public const int MediaRewind = 89;
     public const int MediaFastForward = 90;

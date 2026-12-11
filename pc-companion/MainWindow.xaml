@@ -5,7 +5,8 @@
         xmlns:local="clr-namespace:PcCompanion"
         Title="TV File Bridge - Clipboard" Height="680" Width="820" MinWidth="640" MinHeight="480"
         Background="#0B1615"
-        WindowStartupLocation="CenterScreen">
+        WindowStartupLocation="CenterScreen"
+        PreviewKeyDown="OnWindowPreviewKeyDown" PreviewKeyUp="OnWindowPreviewKeyUp">
 
     <Window.Resources>
         <local:ClipboardItemTypeToVisibilityConverter x:Key="TextVisibility" ShowFor="Text"/>
@@ -14,6 +15,7 @@
         <local:ImagePathToBitmapConverter x:Key="ImagePathToBitmap"/>
         <local:BoolToVisibilityConverter x:Key="BoolVisibility"/>
         <local:BoolToSelectedCircleBackgroundConverter x:Key="SelectedCircleBackground"/>
+        <local:BoolToSelectedPillTextConverter x:Key="SelectedPillText"/>
         <local:InverseBoolToVisibilityConverter x:Key="InverseBoolVisibility"/>
         <local:CountToVisibilityConverter x:Key="CountToVisibility"/>
         <local:PrimaryButtonLabelConverter x:Key="PrimaryButtonLabel"/>
@@ -890,24 +892,71 @@
                        TextWrapping="Wrap" Margin="0,0,0,12"
                        Visibility="{Binding HasRemoteActionError, Converter={StaticResource BoolVisibility}}"/>
 
+            <!-- Keyboard status strip: shows that key control is live, what
+                 the arrow keys currently do, and how to change it. The mode
+                 has to be visible somewhere - arrows that silently switch
+                 between volume and navigation would be guesswork otherwise. -->
+            <Border DockPanel.Dock="Top" Background="{StaticResource CardBrush}" CornerRadius="6"
+                    BorderBrush="{StaticResource TealBrush}" BorderThickness="3,0,0,0"
+                    Padding="12,8" Margin="0,0,0,14"
+                    Visibility="{Binding IsTvConnectedForInstall, Converter={StaticResource BoolVisibility}}">
+                <!-- WrapPanel, not a single Row: at a narrow window width a
+                     one-line strip pushes the Shortcuts button off the edge
+                     and clips the mode toggle. Wrapping keeps every part
+                     reachable however narrow the window gets. -->
+                <WrapPanel Orientation="Horizontal">
+                    <TextBlock Text="&#xE765;" FontFamily="Segoe MDL2 Assets" FontSize="15"
+                               Foreground="{StaticResource TealBrush}" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock Text="Keyboard control on" FontWeight="Bold" FontSize="12" VerticalAlignment="Center"/>
+                        <TextBlock Text="Arrows:" Foreground="{StaticResource MutedTextBrush}" FontSize="12"
+                                   VerticalAlignment="Center" Margin="14,0,8,0"/>
+                        <!-- Clicking either half toggles, so the strip works
+                             with the mouse as well as the V key. -->
+                        <Border Background="{StaticResource SurfaceBrush}" CornerRadius="10" Padding="3" Cursor="Hand"
+                                MouseLeftButtonUp="OnArrowModeToggleClick">
+                            <StackPanel Orientation="Horizontal">
+                                <Border CornerRadius="9" Padding="10,3"
+                                        Background="{Binding IsArrowModeNavigate, Converter={StaticResource SelectedCircleBackground}}">
+                                    <TextBlock Text="Navigate" FontSize="11" FontWeight="Bold"
+                                               Foreground="{Binding IsArrowModeNavigate, Converter={StaticResource SelectedPillText}}"/>
+                                </Border>
+                                <Border CornerRadius="9" Padding="10,3"
+                                        Background="{Binding IsArrowModeMedia, Converter={StaticResource SelectedCircleBackground}}">
+                                    <TextBlock Text="Media" FontSize="11" FontWeight="Bold"
+                                               Foreground="{Binding IsArrowModeMedia, Converter={StaticResource SelectedPillText}}"/>
+                                </Border>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                    <TextBlock Foreground="{StaticResource MutedTextBrush}" FontSize="11"
+                               VerticalAlignment="Center" Margin="10,0,10,0" TextWrapping="Wrap"
+                               Text="Press V to switch. WASD always navigates, in either mode."/>
+                    <Button Style="{StaticResource FlatButton}" Content="Shortcuts"
+                            FontSize="11" Padding="10,4" Click="OnShowShortcutsClick"/>
+                </WrapPanel>
+            </Border>
+
             <TabControl Padding="0" Visibility="{Binding IsTvConnectedForInstall, Converter={StaticResource BoolVisibility}}">
                 <TabItem Header="D-pad">
-                    <!-- Two columns side by side, the whole block centered as
-                         one unit in the tab's available width - previously
-                         every piece (touchpad, pills, button cluster) was its
-                         own separately-centered row stacked tall and narrow,
-                         which left the window's actual width unused and
-                         forced vertical scrolling. Column heights are tuned
-                         to land close to equal (touchpad ~250px vs. the
-                         button cluster's D-pad-plus-media-row ~240px) so
-                         neither column visually dwarfs the other. -->
-                    <Grid HorizontalAlignment="Center" Margin="0,24,0,16">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="Auto"/>
-                        </Grid.ColumnDefinitions>
+                    <!-- Scrolls, and wraps to one column when the window is
+                         too narrow for two. Without the ScrollViewer the
+                         bottom of this tab (the text box, and the lower half
+                         of the remote cluster) is simply unreachable in a
+                         short window - there is no way to scroll to it.
+                         WrapPanel rather than a 2-column Grid so a narrow
+                         window stacks the columns instead of clipping the
+                         second one off the right edge. -->
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <WrapPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,24,0,16">
 
-                        <StackPanel Grid.Column="0" Margin="0,0,32,0">
+                        <!-- MaxWidth, not Width: a hard 360 plus this 32px
+                             margin is 392px, wider than the content area of a
+                             narrow window, so the WrapPanel could not fit even
+                             one column and the touchpad was clipped instead of
+                             stacking. MaxWidth lets it shrink to fit and still
+                             sit at 360 when there is room. -->
+                        <StackPanel Margin="0,0,32,0" VerticalAlignment="Top" MaxWidth="360">
                             <!-- Touchpad: only usable once TV Bridge Cursor is
                                  installed + enabled on the TV (checked when
                                  this tab is opened) - same prerequisite the
@@ -916,15 +965,15 @@
                                  screen instead of a confusing connection
                                  failure on first drag. -->
                             <TextBlock Text="Move your mouse over this area to move the cursor, click to tap." Foreground="{StaticResource MutedTextBrush}" FontSize="12"
-                                       Width="360" TextWrapping="Wrap" Margin="0,0,0,10" Visibility="{Binding IsCursorReady, Converter={StaticResource BoolVisibility}}"/>
-                            <Border Style="{StaticResource CardBorder}" Width="360" Height="230" Margin="0,0,0,16"
+                                       TextWrapping="Wrap" Margin="0,0,0,10" Visibility="{Binding IsCursorReady, Converter={StaticResource BoolVisibility}}"/>
+                            <Border Style="{StaticResource CardBorder}" MinWidth="200" Height="230" Margin="0,0,0,16"
                                     Cursor="Hand" Background="{StaticResource SurfaceBrush}"
                                     Visibility="{Binding IsCursorReady, Converter={StaticResource BoolVisibility}}"
                                     PreviewMouseLeftButtonDown="OnTouchpadMouseDown" MouseMove="OnTouchpadMouseMove">
                                 <TextBlock Text="&#xE962;" FontFamily="Segoe MDL2 Assets" FontSize="32" Foreground="{StaticResource MutedTextBrush}"
                                            HorizontalAlignment="Center" VerticalAlignment="Center"/>
                             </Border>
-                            <Border Style="{StaticResource CardBorder}" Width="360" Height="230" Margin="0,0,0,16"
+                            <Border Style="{StaticResource CardBorder}" MinWidth="200" Height="230" Margin="0,0,0,16"
                                     Visibility="{Binding IsCursorNotReady, Converter={StaticResource BoolVisibility}}">
                                 <TextBlock Text="Cursor mode needs TV Bridge Cursor installed on the TV - install it from the phone app's Install screen, then reopen this tab."
                                            Foreground="{StaticResource MutedTextBrush}" FontSize="12" TextWrapping="Wrap" VerticalAlignment="Center"/>
@@ -947,9 +996,52 @@
                                     </StackPanel>
                                 </Button>
                             </StackPanel>
+
                         </StackPanel>
 
-                        <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                        <StackPanel VerticalAlignment="Top">
+                            <!-- Type-to-TV: the PC counterpart of the phone's
+                                 keyboard sheet, sitting above the remote
+                                 cluster rather than under the touchpad. That
+                                 is where the empty space actually is: the
+                                 touchpad column is much taller than this one,
+                                 so stacking this under the touchpad made the
+                                 tab scroll while a cluster-sized gap sat
+                                 unused beside it. Here the two columns come
+                                 out near equal and nothing scrolls.
+                                 Width is pinned to the cluster's own width
+                                 (136px D-pad + two 36px side columns + their
+                                 20px gaps = 248px), NOT left to size itself.
+                                 A wider box stretches this StackPanel, and
+                                 the media row below centers on the panel, so
+                                 it slid out from under the D-pad and sat off
+                                 to the right - which is exactly what a
+                                 MinWidth of 290 did here.
+                                 Focus here suspends the key shortcuts (see
+                                 IsRemoteKeyboardActive) so letters type
+                                 instead of firing keyevents. -->
+                            <Border Style="{StaticResource CardBorder}" Margin="0,0,0,18" Width="248"
+                                    Background="{StaticResource SurfaceBrush}">
+                                <StackPanel>
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                                        <TextBlock Text="Type to the TV" FontWeight="Bold" FontSize="12" VerticalAlignment="Center"/>
+                                        <Border Background="{StaticResource TealBrush}" CornerRadius="4" Padding="5,1" Margin="7,0,0,0">
+                                            <TextBlock Text="LIVE" FontSize="9" FontWeight="Bold" Foreground="#0B1615"/>
+                                        </Border>
+                                    </StackPanel>
+                                    <TextBlock Text="Mirrors to whatever is focused on the TV as you type. Shortcuts are off while this box has focus."
+                                               Foreground="{StaticResource MutedTextBrush}" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                                    <DockPanel>
+                                        <Button DockPanel.Dock="Right" Style="{StaticResource AccentButton}" Content="Clear"
+                                                FontSize="11" Padding="12,5" Margin="8,0,0,0" Click="OnClearTvTextClick"/>
+                                        <TextBox x:Name="TvTextBox" TextChanged="OnTvTextChanged"
+                                                 PreviewKeyDown="OnTvTextBoxPreviewKeyDown"/>
+                                    </DockPanel>
+                                    <TextBlock Text="Ctrl+L jumps here. Esc returns to the remote."
+                                               Foreground="{StaticResource MutedTextBrush}" FontSize="10" Margin="0,7,0,0"/>
+                                </StackPanel>
+                            </Border>
+
                             <!-- Home/Power/Settings on the left of the D-pad,
                                  Volume on the right - same side-column layout
                                  as the phone app's CompactDPadBlock. Column
@@ -1029,7 +1121,8 @@
                                 </Button>
                             </StackPanel>
                         </StackPanel>
-                    </Grid>
+                    </WrapPanel>
+                    </ScrollViewer>
                 </TabItem>
                 <TabItem Header="Apps">
                     <DockPanel Margin="0,12,0,0">
@@ -1100,6 +1193,11 @@
                     </Grid>
                 </StackPanel>
                 <TextBlock Text="If no location is chosen, files are saved to Downloads\TV File Bridge."
+                           Foreground="{StaticResource MutedTextBrush}" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,20"/>
+
+                <TextBlock Text="REMOTE KEYBOARD" FontSize="11" FontWeight="Bold" Foreground="{StaticResource MutedTextBrush}" Margin="0,0,0,8"/>
+                <CheckBox x:Name="AutoDetectArrowModeCheck" Content="Switch the arrow keys automatically when a video plays" Margin="0,0,0,6"/>
+                <TextBlock Text="Off by default. Some TVs - Sony sets among them - report their HDMI input as permanently playing, which makes the arrows switch at the wrong time. The V key and the on-screen toggle always work regardless."
                            Foreground="{StaticResource MutedTextBrush}" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,20"/>
 
                 <Button Content="Save settings" Style="{StaticResource AccentButton}" HorizontalAlignment="Left" Click="OnSaveSettingsClick" Margin="0,0,0,16"/>
@@ -1326,5 +1424,150 @@
         </StackPanel>
         </Grid>
         </DockPanel>
+
+        <!-- Focus parking spot for Esc out of the TV text box. A plain
+             Keyboard.ClearFocus() leaves focus on the TextBox at the WPF
+             level, so the shortcuts would stay suspended; moving focus to a
+             non-TextBox element is what actually re-arms them. Zero-sized and
+             not tab-reachable, so it never shows up or catches a Tab press. -->
+        <Button x:Name="TvTextFocusAnchor" Width="0" Height="0" Opacity="0"
+                IsTabStop="False" Focusable="True" HorizontalAlignment="Left" VerticalAlignment="Top"/>
+
+        <!-- Shortcuts overlay, layered over the whole window. Collapsed until
+             the strip's Shortcuts button opens it: keyboard control nobody
+             can see is keyboard control nobody uses.
+             ColumnSpan is required - without it the overlay lands in column 0,
+             the nav rail, whose width is 0 while the rail is hidden, so it
+             renders fully clipped and the button appears to do nothing.
+             Scrolls, so the panel stays reachable in a short window. -->
+        <Grid x:Name="ShortcutsOverlay" Grid.Column="0" Grid.ColumnSpan="2"
+              Visibility="Collapsed" Background="#CC0B1615"
+              Margin="-16">
+            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="16">
+            <Border Background="{StaticResource SurfaceBrush}" CornerRadius="14" Padding="24"
+                    MaxWidth="620" VerticalAlignment="Center" HorizontalAlignment="Center">
+                <StackPanel>
+                    <DockPanel Margin="0,0,0,4">
+                        <TextBlock DockPanel.Dock="Left" Text="&#xE765;" FontFamily="Segoe MDL2 Assets" FontSize="17"
+                                   Foreground="{StaticResource TealBrush}" VerticalAlignment="Center" Margin="0,0,9,0"/>
+                        <Button DockPanel.Dock="Right" Style="{StaticResource FlatButton}" Content="Close"
+                                FontSize="11" Padding="12,4" Click="OnHideShortcutsClick"/>
+                        <TextBlock Text="Keyboard shortcuts" FontWeight="Bold" FontSize="16" VerticalAlignment="Center"/>
+                    </DockPanel>
+                    <TextBlock Text="Active while the Remote tab is open and this window has focus. Typing in the text box turns them off until you press Esc."
+                               Foreground="{StaticResource MutedTextBrush}" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,16"/>
+
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+
+                        <StackPanel Grid.Column="0" Margin="0,0,16,0">
+                            <TextBlock Text="PLAYBACK AND SOUND" FontSize="10" FontWeight="Bold"
+                                       Foreground="{StaticResource TealBrush}" Margin="0,0,0,8"/>
+
+                            <DockPanel Margin="0,0,0,7">
+                                <Border DockPanel.Dock="Left" Background="{StaticResource HairlineBrush}" CornerRadius="4"
+                                        Padding="7,2" Width="94" HorizontalAlignment="Left">
+                                    <TextBlock Text="&#x2191;  &#x2193;" FontSize="11" HorizontalAlignment="Center"/>
+                                </Border>
+                                <TextBlock Text="Volume up / down" FontSize="12" VerticalAlignment="Center" Margin="10,0,0,0"/>
+                            </DockPanel>
+
+                            <DockPanel Margin="0,0,0,7">
+                                <Border DockPanel.Dock="Left" Background="{StaticResource HairlineBrush}" CornerRadius="4"
+                                        Padding="7,2" Width="94" HorizontalAlignment="Left">
+                                    <TextBlock Text="&#x2190;  &#x2192;" FontSize="11" HorizontalAlignment="Center"/>
+                                </Border>
+                                <TextBlock Text="Rewind / fast forward" FontSize="12" TextWrapping="Wrap" VerticalAlignment="Center" Margin="10,0,0,0"/>
+                            </DockPanel>
+
+                            <DockPanel Margin="0,0,0,7">
+                                <Border DockPanel.Dock="Left" Background="{StaticResource HairlineBrush}" CornerRadius="4"
+                                        Padding="7,2" Width="94" HorizontalAlignment="Left">
+                                    <TextBlock Text="Enter / Space" FontSize="10" HorizontalAlignment="Center"/>
+                                </Border>
+                                <TextBlock Text="OK, or play / pause" FontSize="12" TextWrapping="Wrap" VerticalAlignment="Center" Margin="10,0,0,0"/>
+                            </DockPanel>
+
+                            <DockPanel Margin="0,0,0,7">
+                                <Border DockPanel.Dock="Left" Background="{StaticResource HairlineBrush}" CornerRadius="4"
+                                        Padding="7,2" Width="94" HorizontalAlignment="Left">
+                                    <TextBlock Text="M" FontSize="11" FontWeight="Bold" HorizontalAlignment="Center"/>
+                                </Border>
+                                <TextBlock Text="Mute" FontSize="12" VerticalAlignment="Center" Margin="10,0,0,0"/>
+                            </DockPanel>
+
+                            <TextBlock Text="MODE" FontSize="10" FontWeight="Bold"
+                                       Foreground="{StaticResource TealBrush}" Margin="0,12,0,8"/>
+                            <DockPanel>
+                                <Border DockPanel.Dock="Left" Background="{StaticResource HairlineBrush}" CornerRadius="4"
+                                        Padding="7,2" Width="94" HorizontalAlignment="Left">
+                                    <TextBlock Text="V" FontSize="11" FontWeight="Bold"
+                                               Foreground="{StaticResource AmberBrush}" HorizontalAlignment="Center"/>
+                                </Border>
+                                <TextBlock Text="Switch arrows: navigate or media" FontSize="12" TextWrapping="Wrap" VerticalAlignment="Center" Margin="10,0,0,0"/>
+                            </DockPanel>
+                        </StackPanel>
+
+                        <StackPanel Grid.Column="1">
+                            <TextBlock Text="NAVIGATION" FontSize="10" FontWeight="Bold"
+                                       Foreground="{StaticResource TealBrush}" Margin="0,0,0,8"/>
+
+                            <DockPanel Margin="0,0,0,7">
+                                <Border DockPanel.Dock="Left" Background="{StaticResource HairlineBrush}" CornerRadius="4"
+                                        Padding="7,2" Width="94" HorizontalAlignment="Left">
+                                    <TextBlock Text="W A S D" FontSize="11" FontWeight="Bold" HorizontalAlignment="Center"/>
+                                </Border>
+                                <TextBlock Text="D-pad - always navigates, in either mode" FontSize="12" TextWrapping="Wrap" VerticalAlignment="Center" Margin="10,0,0,0"/>
+                            </DockPanel>
+
+                            <DockPanel Margin="0,0,0,7">
+                                <Border DockPanel.Dock="Left" Background="{StaticResource HairlineBrush}" CornerRadius="4"
+                                        Padding="7,2" Width="94" HorizontalAlignment="Left">
+                                    <TextBlock Text="Backspace" FontSize="10" HorizontalAlignment="Center"/>
+                                </Border>
+                                <TextBlock Text="Back" FontSize="12" VerticalAlignment="Center" Margin="10,0,0,0"/>
+                            </DockPanel>
+
+                            <DockPanel Margin="0,0,0,7">
+                                <Border DockPanel.Dock="Left" Background="{StaticResource HairlineBrush}" CornerRadius="4"
+                                        Padding="7,2" Width="94" HorizontalAlignment="Left">
+                                    <TextBlock Text="H" FontSize="11" FontWeight="Bold" HorizontalAlignment="Center"/>
+                                </Border>
+                                <TextBlock Text="Home" FontSize="12" VerticalAlignment="Center" Margin="10,0,0,0"/>
+                            </DockPanel>
+
+                            <TextBlock Text="TEXT" FontSize="10" FontWeight="Bold"
+                                       Foreground="{StaticResource TealBrush}" Margin="0,12,0,8"/>
+                            <DockPanel Margin="0,0,0,7">
+                                <Border DockPanel.Dock="Left" Background="{StaticResource HairlineBrush}" CornerRadius="4"
+                                        Padding="7,2" Width="94" HorizontalAlignment="Left">
+                                    <TextBlock Text="Ctrl + L" FontSize="10" HorizontalAlignment="Center"/>
+                                </Border>
+                                <TextBlock Text="Jump to the text box" FontSize="12" TextWrapping="Wrap" VerticalAlignment="Center" Margin="10,0,0,0"/>
+                            </DockPanel>
+                            <DockPanel>
+                                <Border DockPanel.Dock="Left" Background="{StaticResource HairlineBrush}" CornerRadius="4"
+                                        Padding="7,2" Width="94" HorizontalAlignment="Left">
+                                    <TextBlock Text="Esc" FontSize="10" HorizontalAlignment="Center"/>
+                                </Border>
+                                <TextBlock Text="Leave the text box" FontSize="12" TextWrapping="Wrap" VerticalAlignment="Center" Margin="10,0,0,0"/>
+                            </DockPanel>
+                        </StackPanel>
+                    </Grid>
+
+                    <Border Background="{StaticResource CardBrush}" CornerRadius="8" Padding="12,10" Margin="0,18,0,0">
+                        <StackPanel>
+                            <TextBlock Text="Holding a key" FontWeight="Bold" FontSize="11" Margin="0,0,0,3"/>
+                            <TextBlock Text="Repeats are limited to about 8 a second. Each press is an ADB round trip to the TV, so Windows' full repeat rate would flood the connection."
+                                       Foreground="{StaticResource MutedTextBrush}" FontSize="11" TextWrapping="Wrap"/>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </Border>
+            </ScrollViewer>
+        </Grid>
     </Grid>
 </Window>

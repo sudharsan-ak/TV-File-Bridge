@@ -97,6 +97,47 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
     }
     public bool HasRemoteActionError => !string.IsNullOrEmpty(RemoteActionError);
 
+    // Keyboard control for the Remote tab. Created once and kept for the
+    // window's lifetime; it holds the arrow-key mode and the repeat throttle
+    // state, both of which must survive across individual key presses.
+    private RemoteKeyboardController? _remoteKeyboard;
+    private RemoteKeyboardController RemoteKeyboard
+    {
+        get
+        {
+            if (_remoteKeyboard is null)
+            {
+                _remoteKeyboard = new RemoteKeyboardController(SendRemoteKeyEventAsync);
+                _remoteKeyboard.ArrowModeChanged += () =>
+                {
+                    OnPropertyChanged(nameof(IsArrowModeNavigate));
+                    OnPropertyChanged(nameof(IsArrowModeMedia));
+                };
+            }
+            return _remoteKeyboard;
+        }
+    }
+
+    public bool IsArrowModeNavigate => RemoteKeyboard.ArrowMode == RemoteArrowMode.Navigate;
+    public bool IsArrowModeMedia => RemoteKeyboard.ArrowMode == RemoteArrowMode.Media;
+
+    /// <summary>
+    /// Polls the TV's playback state while the Remote tab is open so the
+    /// arrow-key mode follows what's actually on screen. Plain ADB has no
+    /// push notification for playback starting or stopping, so a slow timer
+    /// is the only way to track it; it runs only while the tab is visible,
+    /// and stops as soon as the user navigates away.
+    /// </summary>
+    private System.Windows.Threading.DispatcherTimer? _playbackModeTimer;
+
+    /// <summary>
+    /// Set once the user presses V or clicks the toggle, and cleared when
+    /// they leave the Remote tab. While set, auto-detection stops changing
+    /// the mode - an explicit choice outranks a guess for the rest of the
+    /// visit, otherwise the next poll would silently undo it.
+    /// </summary>
+    private bool _arrowModeManuallySet;
+
     // Cursor mode needs TV Bridge Cursor installed on the TV (via the phone
     // app's Install screen - PC Companion doesn't carry its own copy to
     // sideload) plus its accessibility service enabled. Three states rather
@@ -241,6 +282,8 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
         AutoSendTextCheck.IsChecked = App.SettingsStore.Settings.AutoSendTextToPhone;
         AutoSendFilesCheck.IsChecked = App.SettingsStore.Settings.AutoSendFilesToPhone;
         AutoSendFoldersCheck.IsChecked = App.SettingsStore.Settings.AutoSendFoldersToPhone;
+
+        AutoDetectArrowModeCheck.IsChecked = App.SettingsStore.Settings.AutoDetectArrowMode;
 
         ReceiveFilesCheck.IsChecked = App.SettingsStore.Settings.ReceiveFilesFromPhone;
         ReceivedFilesFolderBox.Text = App.SettingsStore.Settings.ReceivedFilesFolder ?? "";
@@ -449,6 +492,7 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
     private async void OnNavRemoteChecked(object sender, RoutedEventArgs e)
     {
         if (!App.TvAdbClient.IsConnected) return;
+        StartPlaybackModeTracking();
         await CheckCursorCompanionAsync();
         await RefreshRemoteAppsAsync();
         if (IsCursorReady) await App.TvCursorBridge.ShowAsync();
@@ -457,7 +501,231 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
     /// <summary>Hides the on-screen cursor overlay when leaving the Remote tab for another nav item - matches the phone app's behavior of not leaving the cursor visible once you're no longer looking at a touchpad to drive it.</summary>
     private async void OnNavRemoteUnchecked(object sender, RoutedEventArgs e)
     {
+        StopPlaybackModeTracking();
         if (IsCursorReady) await App.TvCursorBridge.HideAsync();
+    }
+
+    /// <summary>
+    /// Starts following the TV's playback state, IF auto-detection is turned
+    /// on in Settings. It ships off by default, because it is only as good as
+    /// what the TV reports and at least one real TV reports badly.
+    ///
+    /// Measured on a Sony Bravia (see TvAdbClient.IsMediaPlayingAsync): the
+    /// set's own HDMI-input session sits in STATE_PLAYING permanently with
+    /// position=-1, and a video playing through that input looks IDENTICAL in
+    /// the dump to nothing playing at all. On that TV no reading of
+    /// media_session can tell the two apart, so any automatic mode switch is
+    /// a coin flip. Other TVs, where apps register their own sessions with a
+    /// real position, are detected correctly - hence a setting rather than
+    /// deleting the feature.
+    ///
+    /// The manual toggle (V, or the strip) is the reliable path and remains
+    /// the default. A manual choice also wins for the rest of the visit, so
+    /// auto-detection can never undo a deliberate press.
+    /// </summary>
+    private void StartPlaybackModeTracking()
+    {
+        _arrowModeManuallySet = false;
+        if (!App.SettingsStore.Settings.AutoDetectArrowMode) return;
+
+        _ = RefreshArrowModeFromPlaybackAsync();
+
+        if (_playbackModeTimer is null)
+        {
+            _playbackModeTimer = new System.Windows.Threading.DispatcherTimer
+            {
+                Interval = TimeSpan.FromSeconds(3),
+            };
+            _playbackModeTimer.Tick += async (_, _) => await RefreshArrowModeFromPlaybackAsync();
+        }
+        _playbackModeTimer.Start();
+    }
+
+    private void StopPlaybackModeTracking() => _playbackModeTimer?.Stop();
+
+    private async Task RefreshArrowModeFromPlaybackAsync()
+    {
+        if (_arrowModeManuallySet) return;
+        if (!App.TvAdbClient.IsConnected) return;
+
+        var playing = await App.TvAdbClient.IsMediaPlayingAsync();
+        // Null means the state couldn't be read - leave the current mode
+        // alone rather than guessing from a failed command.
+        if (playing is null) return;
+        if (_arrowModeManuallySet) return;
+
+        RemoteKeyboard.ArrowMode = playing.Value ? RemoteArrowMode.Media : RemoteArrowMode.Navigate;
+    }
+
+    /// <summary>
+    /// Window-level key handling for the Remote tab. Lives on the window
+    /// rather than a focusable panel so the shortcuts work wherever focus
+    /// happens to sit, without the user having to click the remote first.
+    ///
+    /// Three guards before any key is treated as a remote command:
+    /// the Remote tab must be open, a TV must be connected, and focus must
+    /// not be in a text box - otherwise typing a device name or a TV search
+    /// would fire keyevents at the TV instead of entering text.
+    /// </summary>
+    private void OnWindowPreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+    {
+        if (!IsRemoteKeyboardActive()) return;
+
+        // Modifier combinations belong to the app's own shortcuts (Ctrl+L to
+        // jump to the text box, and anything added later), not the TV.
+        if (System.Windows.Input.Keyboard.Modifiers.HasFlag(System.Windows.Input.ModifierKeys.Control)
+            || System.Windows.Input.Keyboard.Modifiers.HasFlag(System.Windows.Input.ModifierKeys.Alt))
+        {
+            if (e.Key == System.Windows.Input.Key.L
+                && System.Windows.Input.Keyboard.Modifiers.HasFlag(System.Windows.Input.ModifierKeys.Control))
+            {
+                TvTextBox.Focus();
+                e.Handled = true;
+            }
+            return;
+        }
+
+        var wasManualToggle = e.Key == System.Windows.Input.Key.V;
+        if (RemoteKeyboard.HandleKeyDown(e.Key, e.IsRepeat))
+        {
+            if (wasManualToggle && !e.IsRepeat) _arrowModeManuallySet = true;
+            // Marks arrow/Enter/Space as handled so WPF doesn't also use them
+            // to move focus around the tab order while they're driving the TV.
+            e.Handled = true;
+        }
+    }
+
+    private void OnWindowPreviewKeyUp(object sender, System.Windows.Input.KeyEventArgs e)
+    {
+        RemoteKeyboard.NotifyKeyUp(e.Key);
+    }
+
+    /// <summary>
+    /// True only when key presses should be routed to the TV: the Remote tab
+    /// open, a TV connected, and focus outside any text entry control.
+    /// </summary>
+    private bool IsRemoteKeyboardActive()
+    {
+        if (NavRemote.IsChecked != true) return false;
+        if (!App.TvAdbClient.IsConnected) return false;
+        return System.Windows.Input.Keyboard.FocusedElement is not System.Windows.Controls.TextBox;
+    }
+
+    private void OnArrowModeToggleClick(object sender, RoutedEventArgs e)
+    {
+        RemoteKeyboard.ToggleArrowMode();
+        _arrowModeManuallySet = true;
+    }
+
+    private void OnShowShortcutsClick(object sender, RoutedEventArgs e)
+    {
+        ShortcutsOverlay.Visibility = Visibility.Visible;
+    }
+
+    private void OnHideShortcutsClick(object sender, RoutedEventArgs e)
+    {
+        ShortcutsOverlay.Visibility = Visibility.Collapsed;
+    }
+
+    /// <summary>
+    /// Mirrors the text box to the TV as it's typed, the same approach the
+    /// phone's RemoteViewModel uses: diff against what was last sent and push
+    /// only the difference (appended characters via `input text`, removed
+    /// ones via repeated DEL) rather than retyping the whole string on every
+    /// keystroke. Debounced so a fast typist produces one round trip instead
+    /// of one per character.
+    /// </summary>
+    private string _lastSentTvText = "";
+    private System.Windows.Threading.DispatcherTimer? _tvTextDebounce;
+
+    private void OnTvTextChanged(object sender, System.Windows.Controls.TextChangedEventArgs e)
+    {
+        _tvTextDebounce ??= CreateTvTextDebounceTimer();
+        _tvTextDebounce.Stop();
+        _tvTextDebounce.Start();
+    }
+
+    private System.Windows.Threading.DispatcherTimer CreateTvTextDebounceTimer()
+    {
+        var timer = new System.Windows.Threading.DispatcherTimer
+        {
+            Interval = TimeSpan.FromMilliseconds(120),
+        };
+        timer.Tick += async (_, _) =>
+        {
+            timer.Stop();
+            await SyncTvTextAsync(TvTextBox.Text);
+        };
+        return timer;
+    }
+
+    private async Task SyncTvTextAsync(string newText)
+    {
+        if (newText == _lastSentTvText) return;
+
+        var sharedPrefixLength = 0;
+        while (sharedPrefixLength < newText.Length
+               && sharedPrefixLength < _lastSentTvText.Length
+               && newText[sharedPrefixLength] == _lastSentTvText[sharedPrefixLength])
+        {
+            sharedPrefixLength++;
+        }
+
+        var toDelete = _lastSentTvText.Length - sharedPrefixLength;
+        var toAppend = newText[sharedPrefixLength..];
+
+        // Set before awaiting: a keystroke landing mid-send would otherwise
+        // diff against the pre-send value and resend characters already on
+        // their way to the TV.
+        _lastSentTvText = newText;
+
+        for (var i = 0; i < toDelete; i++)
+        {
+            await App.TvAdbClient.SendKeyEventAsync(AndroidKeyCode.Del);
+        }
+        if (toAppend.Length > 0)
+        {
+            var result = await App.TvAdbClient.SendTextAsync(toAppend);
+            if (!result.IsSuccess) RemoteActionError = result.ErrorMessage;
+        }
+    }
+
+    /// <summary>
+    /// Backspace in an already-empty box still has work to do: the TV's own
+    /// field may hold text from before this box was opened, which the local
+    /// box knows nothing about. Sending a raw DEL keeps backspace clearing
+    /// the TV regardless of what's displayed here - same fix the phone app
+    /// carries for the same reason.
+    /// </summary>
+    private async void OnTvTextBoxPreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+    {
+        if (e.Key == System.Windows.Input.Key.Escape)
+        {
+            // Moving focus to a non-TextBox element is what re-arms the
+            // shortcuts: IsRemoteKeyboardActive suspends them whenever a
+            // TextBox holds focus, and Keyboard.ClearFocus() alone leaves
+            // the TextBox focused at the WPF level, so the shortcuts would
+            // stay off.
+            TvTextFocusAnchor.Focus();
+            e.Handled = true;
+            return;
+        }
+
+        if (e.Key == System.Windows.Input.Key.Back && TvTextBox.Text.Length == 0)
+        {
+            e.Handled = true;
+            await App.TvAdbClient.SendKeyEventAsync(AndroidKeyCode.Del);
+        }
+    }
+
+    private void OnClearTvTextClick(object sender, RoutedEventArgs e)
+    {
+        _tvTextDebounce?.Stop();
+        TvTextBox.Clear();
+        // Only the local box is cleared: the TV keeps whatever was typed,
+        // which is the point - you type a search, it lands on the TV, and
+        // this box resets for the next one.
+        _lastSentTvText = "";
     }
 
     /// <summary>
@@ -1004,6 +1272,7 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
         settings.AutoSendTextToPhone = AutoSendTextCheck.IsChecked == true;
         settings.AutoSendFilesToPhone = AutoSendFilesCheck.IsChecked == true;
         settings.AutoSendFoldersToPhone = AutoSendFoldersCheck.IsChecked == true;
+        settings.AutoDetectArrowMode = AutoDetectArrowModeCheck.IsChecked == true;
         settings.ReceiveFilesFromPhone = ReceiveFilesCheck.IsChecked == true;
         settings.ReceivedFilesFolder = string.IsNullOrWhiteSpace(ReceivedFilesFolderBox.Text) ? null : ReceivedFilesFolderBox.Text;
         App.SettingsStore.Save();

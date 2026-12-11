@@ -274,6 +274,119 @@ public class TvAdbClient
     /// <summary>Opens the TV's own system Settings, matching the phone's Remote tab Settings button - via the standard android.settings.SETTINGS intent action rather than a keyevent, since there's no reliable KEYCODE_SETTINGS equivalent on Android TV.</summary>
     public async Task<Result<Unit>> OpenTvSettingsAsync() => ToUnitResult(await ShellAsync("am start -a android.settings.SETTINGS"));
 
+    /// <summary>
+    /// Types text into whatever currently has focus on the TV - the PC-side
+    /// counterpart to the phone's RemoteControlRepository.sendText, with the
+    /// same escaping rules, which exist because `input text` is quirky in two
+    /// separate ways:
+    ///
+    /// - It runs through a shell, so backslashes and single quotes have to be
+    ///   escaped or the command breaks (or worse, runs something unintended).
+    /// - `input text` itself treats a literal space as an argument separator
+    ///   and only types the first word, so spaces become its own %s
+    ///   placeholder rather than being passed through.
+    /// </summary>
+    public async Task<Result<Unit>> SendTextAsync(string text)
+    {
+        var escaped = text
+            .Replace("\\", "\\\\")
+            .Replace("'", "'\\''")
+            .Replace(" ", "%s");
+        return ToUnitResult(await ShellAsync($"input text '{escaped}'"));
+    }
+
+    /// <summary>
+    /// Whether something with a real seekable timeline is playing on the TV,
+    /// used to pick the Remote tab's arrow-key mode automatically.
+    ///
+    /// `dumpsys media_session` is the only broadly reliable source: the
+    /// foreground package alone can't tell "watching a video in Netflix" from
+    /// "browsing Netflix's home screen", which is exactly where a wrong guess
+    /// hurts most. It costs a shell round trip, so this runs on a slow timer,
+    /// never per keypress.
+    ///
+    /// A plain "is any session in state 3 (STATE_PLAYING)?" test is NOT
+    /// enough, and was the first version of this check. Measured against a
+    /// Sony Bravia with nothing playing:
+    ///
+    ///   package=com.sony.dtv.tvx
+    ///   state=PlaybackState {state=3, position=-1, ... }
+    ///
+    /// The TV's own HDMI-input session sits in STATE_PLAYING permanently
+    /// (it represents the live external input, whose metadata reads
+    /// "ExternalTvInput HDMI 4"), so that test reported "playing" all the
+    /// time and would have pinned the arrows to Media mode for good.
+    ///
+    /// The discriminator is `position`: a real player reports a position
+    /// within its timeline, while a passthrough/live session reports -1
+    /// because it has no timeline. That matches what the mode is actually
+    /// for - rewind and fast-forward only mean something when there is
+    /// something to seek through.
+    ///
+    /// Returns null rather than false when the state can't be read (not
+    /// connected, command failed, no recognizable session line) so callers
+    /// can leave the mode alone instead of flipping it on bad data.
+    /// </summary>
+    public async Task<bool?> IsMediaPlayingAsync()
+    {
+        var result = await ShellAsync("dumpsys media_session");
+        if (!result.IsSuccess || string.IsNullOrWhiteSpace(result.Value)) return null;
+
+        var sawPlaybackState = false;
+        foreach (var line in result.Value!.Split('\n'))
+        {
+            var trimmed = line.Trim();
+            if (!trimmed.StartsWith("state=PlaybackState")) continue;
+            sawPlaybackState = true;
+
+            if (!TryReadStateField(trimmed, "state=", out var state) || state != PlaybackStatePlaying) continue;
+            if (!TryReadStateField(trimmed, "position=", out var position)) continue;
+            if (position >= 0) return true;
+        }
+
+        // No PlaybackState line at all means the output wasn't in the shape
+        // this parser understands - report "unknown" rather than claiming
+        // nothing is playing.
+        return sawPlaybackState ? false : null;
+    }
+
+    /// <summary>android.media.session.PlaybackState.STATE_PLAYING.</summary>
+    private const int PlaybackStatePlaying = 3;
+
+    /// <summary>
+    /// Reads one numeric field out of a PlaybackState dump line. The line
+    /// holds several comma-separated `name=value` pairs, and the names
+    /// overlap as substrings ("state=" also matches inside "buffered
+    /// position=" context and "PlaybackState {state="), so this walks to the
+    /// delimiter rather than using a plain IndexOf on the whole line.
+    /// </summary>
+    private static bool TryReadStateField(string line, string fieldName, out long value)
+    {
+        value = 0;
+        // Fields are separated by "{" or ", " - anchoring on those avoids
+        // matching the tail of a longer field name.
+        var searchFrom = 0;
+        while (searchFrom < line.Length)
+        {
+            var index = line.IndexOf(fieldName, searchFrom, StringComparison.Ordinal);
+            if (index < 0) return false;
+
+            var precededByDelimiter = index == 0
+                || line[index - 1] == '{'
+                || line[index - 1] == ' ';
+            if (precededByDelimiter)
+            {
+                var valueStart = index + fieldName.Length;
+                var valueEnd = valueStart;
+                if (valueEnd < line.Length && (line[valueEnd] == '-' || line[valueEnd] == '+')) valueEnd++;
+                while (valueEnd < line.Length && char.IsDigit(line[valueEnd])) valueEnd++;
+                return long.TryParse(line[valueStart..valueEnd], out value);
+            }
+            searchFrom = index + fieldName.Length;
+        }
+        return false;
+    }
+
     /// <summary>Same `monkey` launcher-intent trick the phone's RemoteControlRepository.launchApp uses - works without needing each app's specific launch activity name.</summary>
     public async Task<Result<Unit>> LaunchAppAsync(string packageName) => ToUnitResult(await ShellAsync($"monkey -p {packageName} -c android.intent.category.LAUNCHER 1"));
 

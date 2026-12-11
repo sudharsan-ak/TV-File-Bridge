@@ -97,6 +97,19 @@ public class AppSettings
     // silently bundled into "Files" once that's turned on.
     public bool AutoSendFoldersToPhone { get; set; }
 
+    // Lets the Remote tab flip the arrow keys between navigation and
+    // media/seek on its own, by polling the TV's media_session state.
+    //
+    // Off by default, and deliberately so: the detection is only as honest
+    // as what the TV reports, and a Sony Bravia tested against this reports
+    // its own HDMI-input session as permanently playing, with a video
+    // playing through that input looking identical in the dump to nothing
+    // playing at all. On such a set the automatic switch is a coin flip and
+    // would fight the user, so the reliable manual toggle (the V key, or the
+    // on-screen strip) stays the default and this is opt-in for TVs whose
+    // apps register proper media sessions.
+    public bool AutoDetectArrowMode { get; set; }
+
     // Separate from AutoSendImagesToPhone (which only puts the image on the
     // phone's clipboard, paste-able but not saved anywhere) - this instead
     // pushes a copied image as a real file transfer, same mechanism
