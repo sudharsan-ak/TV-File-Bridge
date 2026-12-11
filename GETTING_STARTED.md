@@ -25,7 +25,7 @@ clipboard shortcut without the full app.
 ## 3. Install PC Companion (optional, for phone↔PC clipboard/file sync)
 
 Download `PC-Companion.zip` from the same release, extract it somewhere
-permanent, and run `PC-Companion.exe`. It needs the `Assets` folder next to
+permanent, and run `PcCompanion.exe`. It needs the `Assets` folder next to
 it - that's where its bundled `adb` and `scrcpy` live, so nothing else to
 install. It starts minimized to the tray; left-click the tray icon to reopen
 it.
