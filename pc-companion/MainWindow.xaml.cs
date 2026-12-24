@@ -412,6 +412,7 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
         PairedDevices.Clear();
         foreach (var device in App.SettingsStore.Settings.PairedDevices) PairedDevices.Add(device);
         RefreshSelectedInstallApkPhone();
+        RefreshSelectedSendPhone();
     }
 
     private void RefreshSavedTvs()
@@ -423,6 +424,7 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
             SavedTvs.Add(tv);
         }
         OnPropertyChanged(nameof(IsTvConnectedForInstall));
+        OnPropertyChanged(nameof(SendTargetProblem));
     }
 
     private void OnTvSectionDisconnectClick(object sender, RoutedEventArgs e)

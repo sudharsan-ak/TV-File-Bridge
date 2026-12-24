@@ -494,7 +494,7 @@ public class ClipboardWatcher : IDisposable
     /// peak memory constant regardless of file size, same reasoning as the
     /// phone-to-PC direction's PcFileTransferManager.
     /// </summary>
-    private async Task PushFileAsync(PairedDevice device, string filePath, bool deleteAfterSend = false)
+    public async Task<Result<Unit>> PushFileAsync(PairedDevice device, string filePath, bool deleteAfterSend = false, Action<double>? onProgress = null)
     {
         var fileName = Path.GetFileName(filePath);
         var fileLength = new FileInfo(filePath).Length;
@@ -524,6 +524,7 @@ public class ClipboardWatcher : IDisposable
                     await stream.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
                     sent += read;
                     _transferManager.ReportProgress(transfer, sent);
+                    onProgress?.Invoke(fileLength > 0 ? (double)sent / fileLength * 100 : 100);
                 }
             }
             await stream.FlushAsync(cancellationToken);
@@ -537,11 +538,13 @@ public class ClipboardWatcher : IDisposable
                 FilePath = filePath,
                 SourceDeviceName = device.DeviceName,
             });
+            return Result<Unit>.Success(Unit.Value);
         }
         catch (OperationCanceledException)
         {
             Console.WriteLine($"[ClipboardWatcher] file push cancelled: {fileName}");
             _transferManager.Complete(transfer, PcTransferStatus.Cancelled);
+            return Result<Unit>.Failure("Cancelled");
         }
         catch (Exception ex)
         {
@@ -549,6 +552,7 @@ public class ClipboardWatcher : IDisposable
             _transferManager.Complete(transfer, PcTransferStatus.Failed, ex.Message);
             // Best-effort otherwise, same as PushTextAsync/PushImageAsync -
             // the phone may simply be unreachable.
+            return Result<Unit>.Failure(ex.Message);
         }
         finally
         {
@@ -569,7 +573,7 @@ public class ClipboardWatcher : IDisposable
     /// when the whole batch is done, instead of guessing from N separate
     /// unrelated "file" pushes.
     /// </summary>
-    private async Task PushFolderAsync(PairedDevice device, string folderPath)
+    public async Task<Result<Unit>> PushFolderAsync(PairedDevice device, string folderPath, Action<double, int, int>? onProgress = null)
     {
         var folderName = Path.GetFileName(folderPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
         List<string> filePaths;
@@ -580,12 +584,12 @@ public class ClipboardWatcher : IDisposable
         catch (Exception ex)
         {
             Console.WriteLine($"[ClipboardWatcher] couldn't enumerate folder '{folderPath}': {ex.Message}");
-            return;
+            return Result<Unit>.Failure(ex.Message);
         }
         if (filePaths.Count == 0)
         {
             Console.WriteLine($"[ClipboardWatcher] folder '{folderPath}' has no files, skipping");
-            return;
+            return Result<Unit>.Failure("Folder has no files");
         }
 
         var totalBytes = filePaths.Sum(p => new FileInfo(p).Length);
@@ -606,6 +610,7 @@ public class ClipboardWatcher : IDisposable
 
             long sent = 0;
             var buffer = new byte[FileStreamChunkSize];
+            var filesDone = 0;
             foreach (var filePath in filePaths)
             {
                 // Forward slashes regardless of this being Windows - the wire
@@ -630,7 +635,9 @@ public class ClipboardWatcher : IDisposable
                     await stream.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
                     sent += read;
                     _transferManager.ReportProgress(transfer, sent);
+                    onProgress?.Invoke(totalBytes > 0 ? (double)sent / totalBytes * 100 : 100, filesDone, filePaths.Count);
                 }
+                filesDone++;
             }
 
             var endHeader = JsonSerializer.Serialize(new
@@ -652,16 +659,19 @@ public class ClipboardWatcher : IDisposable
                 FilePath = folderPath,
                 SourceDeviceName = device.DeviceName,
             });
+            return Result<Unit>.Success(Unit.Value);
         }
         catch (OperationCanceledException)
         {
             Console.WriteLine($"[ClipboardWatcher] folder push cancelled: {folderName}");
             _transferManager.Complete(transfer, PcTransferStatus.Cancelled);
+            return Result<Unit>.Failure("Cancelled");
         }
         catch (Exception ex)
         {
             Console.WriteLine($"[ClipboardWatcher] folder push failed: {ex.Message}");
             _transferManager.Complete(transfer, PcTransferStatus.Failed, ex.Message);
+            return Result<Unit>.Failure(ex.Message);
         }
     }
 

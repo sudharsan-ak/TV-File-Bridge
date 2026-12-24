@@ -226,7 +226,7 @@ public class TvAdbClient
         }
     }
 
-    public async Task<Result<Unit>> PushAsync(string localPath, string remoteDir)
+    public async Task<Result<Unit>> PushAsync(string localPath, string remoteDir, Action<double>? onProgress = null)
     {
         if (_device is not { } device) return Result<Unit>.Failure("Not connected");
         try
@@ -235,7 +235,8 @@ public class TvAdbClient
             var remotePath = remoteDir.TrimEnd('/') + "/" + fileName;
             using var service = new SyncService(device);
             await using var stream = File.OpenRead(localPath);
-            await service.PushAsync(stream, remotePath, UnixFileStatus.DefaultFileMode, DateTimeOffset.Now, null, useV2: true, CancellationToken.None);
+            await service.PushAsync(stream, remotePath, UnixFileStatus.DefaultFileMode, DateTimeOffset.Now,
+                onProgress == null ? null : args => onProgress(args.ProgressPercentage), useV2: true, CancellationToken.None);
             return Result<Unit>.Success(Unit.Value);
         }
         catch (Exception ex)
