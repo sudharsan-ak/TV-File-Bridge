@@ -558,6 +558,8 @@
                                                     Click="OnTogglePrimaryClick" Tag="{Binding}"/>
                                             <Button Content="Reconnect" Style="{StaticResource FlatButton}" Margin="0,0,6,0"
                                                     Click="OnReconnectPhoneClick" Tag="{Binding}"/>
+                                            <Button Content="Details" Style="{StaticResource FlatButton}" Margin="0,0,6,0"
+                                                    Click="OnPhoneDetailsClick" Tag="{Binding}"/>
                                             <Button Content="Rename" Style="{StaticResource FlatButton}" Margin="0,0,6,0"
                                                     Click="OnRenameDeviceClick" Tag="{Binding}"/>
                                             <Button Content="Remove" Style="{StaticResource FlatButton}"
@@ -608,6 +610,8 @@
                                                     Visibility="{Binding IsConnected, Converter={StaticResource InverseBoolVisibility}}"/>
                                             <Button Content="Power" Style="{StaticResource FlatButton}" Margin="0,0,6,0"
                                                     Click="OnTvSectionPowerClick" Tag="{Binding}"/>
+                                            <Button Content="Details" Style="{StaticResource FlatButton}" Margin="0,0,6,0"
+                                                    Click="OnTvDetailsClick" Tag="{Binding}"/>
                                             <Button Content="Rename" Style="{StaticResource FlatButton}" Margin="0,0,6,0"
                                                     Click="OnTvSectionRenameClick" Tag="{Binding}"/>
                                             <Button Content="Forget" Style="{StaticResource FlatButton}"
@@ -1204,7 +1208,32 @@
             </StackPanel>
             </ScrollViewer>
 
-        <StackPanel Margin="0,16,0,0" Visibility="{Binding IsChecked, ElementName=NavInstallApk, Converter={StaticResource BoolVisibility}}">
+        <ScrollViewer Margin="0,16,0,0" VerticalScrollBarVisibility="Auto" Visibility="{Binding IsChecked, ElementName=NavInstallApk, Converter={StaticResource BoolVisibility}}">
+        <ScrollViewer.Resources>
+            <!-- Slim dark scrollbar, the stock WPF one is a bright white strip on this background. -->
+            <Style TargetType="ScrollBar">
+                <Setter Property="Width" Value="6"/>
+                <Setter Property="MinWidth" Value="6"/>
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="ScrollBar">
+                            <Track x:Name="PART_Track" IsDirectionReversed="True">
+                                <Track.Thumb>
+                                    <Thumb>
+                                        <Thumb.Template>
+                                            <ControlTemplate TargetType="Thumb">
+                                                <Border Background="{StaticResource HairlineBrush}" CornerRadius="3"/>
+                                            </ControlTemplate>
+                                        </Thumb.Template>
+                                    </Thumb>
+                                </Track.Thumb>
+                            </Track>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+        </ScrollViewer.Resources>
+        <StackPanel Margin="0,0,8,0">
             <TextBlock Text="Install APK" FontWeight="Bold" FontSize="14" Margin="0,0,0,4"/>
             <TextBlock Text="Sideload an APK straight onto a connected TV or phone, same as running adb install - no need to copy the file over first."
                        Foreground="{StaticResource MutedTextBrush}" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,16"/>
@@ -1214,7 +1243,7 @@
                  and switching to TV doesn't need a phone plugged in. Only
                  the drop zone below is gated on the *picked* target
                  actually being reachable. -->
-            <StackPanel Orientation="Horizontal" Margin="0,0,0,16">
+            <StackPanel Orientation="Horizontal" Margin="0,0,0,16" IsEnabled="{Binding IsApkTargetUnlocked}">
                 <Button Content="📺 TV" Click="OnApkTargetTvClick" Margin="0,0,8,0">
                     <Button.Style>
                         <Style TargetType="Button" BasedOn="{StaticResource FlatButton}">
@@ -1247,7 +1276,7 @@
                 <TextBlock Text="Phone" FontSize="11" Foreground="{StaticResource MutedTextBrush}" Margin="0,0,0,4"
                            Visibility="{Binding PairedDevices.Count, Converter={StaticResource CountToVisibility}}"/>
                 <ComboBox ItemsSource="{Binding PairedDevices}" SelectedItem="{Binding SelectedInstallApkPhone}"
-                          DisplayMemberPath="DeviceName" HorizontalAlignment="Left" MinWidth="260"
+                          DisplayMemberPath="DeviceName" HorizontalAlignment="Left" MinWidth="260" IsEnabled="{Binding IsApkTargetUnlocked}"
                           Visibility="{Binding PairedDevices.Count, Converter={StaticResource CountToVisibility}}"/>
                 <TextBlock Text="No paired phone found. Open the app on your phone and pair it from PC Sync first."
                            Foreground="{StaticResource MutedTextBrush}" FontSize="12" TextWrapping="Wrap"
@@ -1288,20 +1317,62 @@
                     </Style>
                 </StackPanel.Style>
 
-                <!-- Stage 1: drop zone / picker - shown when the queue is empty. -->
-                <Border x:Name="ApkDropZone" Style="{StaticResource ApkDropZoneIdle}"
-                        AllowDrop="True" DragEnter="OnApkDropZoneDragEnter" DragLeave="OnApkDropZoneDragLeave" Drop="OnApkDropZoneDrop"
-                        Visibility="{Binding IsApkDropZone, Converter={StaticResource BoolVisibility}}">
-                    <StackPanel HorizontalAlignment="Center">
-                        <TextBlock Text="📦" FontSize="30" HorizontalAlignment="Center" Margin="0,0,0,10"/>
-                        <TextBlock Text="Drag &amp; drop one or more APKs here" FontWeight="Bold" HorizontalAlignment="Center"/>
-                        <TextBlock Text="or" Foreground="{StaticResource MutedTextBrush}" FontSize="12" HorizontalAlignment="Center" Margin="0,6,0,14"/>
-                        <Button Content="Choose APK…" Style="{StaticResource AccentButton}" HorizontalAlignment="Center" Click="OnPickApkClick"/>
-                    </StackPanel>
-                </Border>
+                <!-- Stage 4: done - summary of the last run, shown above the drop zone. -->
+                <StackPanel Visibility="{Binding IsApkDone, Converter={StaticResource BoolVisibility}}" Margin="0,0,0,12">
+                    <Border Style="{StaticResource CardBorder}">
+                        <StackPanel>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="{Binding ApkResultTitle}" FontWeight="Bold" TextWrapping="Wrap" VerticalAlignment="Center"/>
+                                <Button Grid.Column="1" Content="✕" Style="{StaticResource FlatButton}" Padding="8,4" Margin="10,0,0,0"
+                                        ToolTip="Close" Click="OnApkResultCloseClick"/>
+                            </Grid>
+                            <ScrollViewer MaxHeight="220" VerticalScrollBarVisibility="Auto" Margin="0,8,0,0">
+                                <ItemsControl ItemsSource="{Binding ApkQueue}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Grid Margin="0,4">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="22"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Grid.Column="0" FontWeight="Bold">
+                                                    <TextBlock.Style>
+                                                        <Style TargetType="TextBlock">
+                                                            <Setter Property="Text" Value="✓"/>
+                                                            <Setter Property="Foreground" Value="{StaticResource TealBrush}"/>
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding IsFailed}" Value="True">
+                                                                    <Setter Property="Text" Value="!"/>
+                                                                    <Setter Property="Foreground" Value="#FF6B5E"/>
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </TextBlock.Style>
+                                                </TextBlock>
+                                                <StackPanel Grid.Column="1">
+                                                    <TextBlock Text="{Binding FileName}" TextTrimming="CharacterEllipsis" ToolTip="{Binding LocalPath}"/>
+                                                    <TextBlock Text="{Binding StatusText}" Foreground="#FF6B5E" FontSize="11" TextWrapping="Wrap" Margin="0,2,0,0"
+                                                               Visibility="{Binding IsFailed, Converter={StaticResource BoolVisibility}}"/>
+                                                </StackPanel>
+                                                <TextBlock Grid.Column="2" Text="{Binding SizeLabel}" Foreground="{StaticResource MutedTextBrush}" FontSize="11" Margin="12,0,0,0"/>
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </ScrollViewer>
+                            <TextBlock Text="Check your phone to finish installing." Foreground="{StaticResource MutedTextBrush}" FontSize="12" Margin="0,10,0,0"
+                                       Visibility="{Binding ShowApkPhoneNote, Converter={StaticResource BoolVisibility}}"/>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
 
                 <!-- Stage 2: confirm/queue review - same list for one file or many, with a remove (✕) per row. -->
-                <StackPanel Visibility="{Binding IsApkConfirming, Converter={StaticResource BoolVisibility}}">
+                <StackPanel Visibility="{Binding IsApkConfirming, Converter={StaticResource BoolVisibility}}" Margin="0,0,0,12">
                     <TextBlock Text="{Binding ApkInstallTargetLabel}" Foreground="{StaticResource MutedTextBrush}" FontSize="12" Margin="0,0,0,12"/>
                     <Border Style="{StaticResource CardBorder}">
                         <StackPanel>
@@ -1334,7 +1405,7 @@
                 </StackPanel>
 
                 <!-- Stage 3: installing - same queue, now showing per-item progress instead of a remove button. -->
-                <StackPanel Visibility="{Binding IsApkInstalling, Converter={StaticResource BoolVisibility}}">
+                <StackPanel Visibility="{Binding IsApkInstalling, Converter={StaticResource BoolVisibility}}" Margin="0,0,0,12">
                     <TextBlock Text="{Binding ApkInstallTargetLabel}" Foreground="{StaticResource MutedTextBrush}" FontSize="12" Margin="0,0,0,12"/>
                     <Border Style="{StaticResource CardBorder}">
                         <ItemsControl ItemsSource="{Binding ApkQueue}">
@@ -1346,6 +1417,7 @@
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="Auto"/>
                                                     <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="Auto"/>
                                                 </Grid.ColumnDefinitions>
                                                 <TextBlock Grid.Column="0" Margin="0,0,10,0" FontWeight="Bold" VerticalAlignment="Center">
                                                     <TextBlock.Style>
@@ -1373,6 +1445,8 @@
                                                     <TextBlock Text="{Binding FileName}" FontWeight="Bold" TextTrimming="CharacterEllipsis"/>
                                                     <TextBlock Text="{Binding StatusText}" Foreground="{StaticResource MutedTextBrush}" FontSize="11" Margin="0,2,0,0" TextWrapping="Wrap"/>
                                                 </StackPanel>
+                                                <Button Grid.Column="2" Content="✕" Style="{StaticResource FlatButton}" Padding="8,4" ToolTip="Remove from queue"
+                                                        Click="OnApkQueueRemoveClick" Tag="{Binding}" Visibility="{Binding IsPending, Converter={StaticResource BoolVisibility}}"/>
                                             </Grid>
                                             <ProgressBar Height="4" Minimum="0" Maximum="100" Value="{Binding Progress, Mode=OneWay}"
                                                          Foreground="{StaticResource TealBrush}" Background="{StaticResource SurfaceBrush}" BorderThickness="0"
@@ -1385,43 +1459,19 @@
                     </Border>
                 </StackPanel>
 
-                <!-- Stage 4: done - summary, then Done returns to the drop zone. -->
-                <StackPanel Visibility="{Binding IsApkDone, Converter={StaticResource BoolVisibility}}">
-                    <Border Style="{StaticResource CardBorder}">
-                        <StackPanel>
-                            <TextBlock FontWeight="Bold">
-                                <TextBlock.Style>
-                                    <Style TargetType="TextBlock">
-                                        <Setter Property="Text" Value="{Binding ApkInstalledCount, StringFormat='{}{0} installed'}"/>
-                                        <Style.Triggers>
-                                            <DataTrigger Binding="{Binding HasApkFailures}" Value="True">
-                                                <Setter Property="Text">
-                                                    <Setter.Value>
-                                                        <MultiBinding StringFormat="{}{0} installed, {1} failed">
-                                                            <Binding Path="ApkInstalledCount"/>
-                                                            <Binding Path="ApkFailedCount"/>
-                                                        </MultiBinding>
-                                                    </Setter.Value>
-                                                </Setter>
-                                            </DataTrigger>
-                                        </Style.Triggers>
-                                    </Style>
-                                </TextBlock.Style>
-                            </TextBlock>
-                            <ItemsControl ItemsSource="{Binding ApkQueue}" Margin="0,10,0,0" Visibility="{Binding HasApkFailures, Converter={StaticResource BoolVisibility}}">
-                                <ItemsControl.ItemTemplate>
-                                    <DataTemplate>
-                                        <TextBlock Text="{Binding StatusText}" Foreground="#FF6B5E" FontSize="11" TextWrapping="Wrap" Margin="0,2,0,0"
-                                                   Visibility="{Binding IsFailed, Converter={StaticResource BoolVisibility}}"/>
-                                    </DataTemplate>
-                                </ItemsControl.ItemTemplate>
-                            </ItemsControl>
-                            <Button Content="Done" Style="{StaticResource FlatButton}" HorizontalAlignment="Left" Margin="0,14,0,0" Click="OnApkQueueDoneClick"/>
-                        </StackPanel>
-                    </Border>
-                </StackPanel>
+                <!-- Stage 1: drop zone / picker - always shown, below the review or progress list. -->
+                <Border x:Name="ApkDropZone" Style="{StaticResource ApkDropZoneIdle}"
+                        AllowDrop="True" DragEnter="OnApkDropZoneDragEnter" DragLeave="OnApkDropZoneDragLeave" Drop="OnApkDropZoneDrop">
+                    <StackPanel HorizontalAlignment="Center">
+                        <TextBlock Text="📦" FontSize="30" HorizontalAlignment="Center" Margin="0,0,0,10"/>
+                        <TextBlock Text="Drag &amp; drop one or more APKs here" FontWeight="Bold" HorizontalAlignment="Center"/>
+                        <TextBlock Text="or" Foreground="{StaticResource MutedTextBrush}" FontSize="12" HorizontalAlignment="Center" Margin="0,6,0,14"/>
+                        <Button Content="Choose APK…" Style="{StaticResource AccentButton}" HorizontalAlignment="Center" Click="OnPickApkClick"/>
+                    </StackPanel>
+                </Border>
             </StackPanel>
         </StackPanel>
+        </ScrollViewer>
         </Grid>
         </DockPanel>
 

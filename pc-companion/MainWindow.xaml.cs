@@ -162,7 +162,8 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
     // Install APK page state machine: DropZone (nothing queued) -> Confirming
     // (reviewing/removing before committing) -> Installing (running through
     // the queue one at a time, matching adb install's own one-device-at-a-
-    // time serial behavior) -> Done (summary, dismiss to return to DropZone).
+    // time serial behavior; more APKs can be queued while it runs) -> Done (drop zone again, with the last run's
+    // summary above it until the next APK is queued).
     public enum ApkPageStage { DropZone, Confirming, Installing, Done }
 
     private ApkPageStage _apkStage = ApkPageStage.DropZone;
@@ -177,15 +178,26 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
             OnPropertyChanged(nameof(IsApkConfirming));
             OnPropertyChanged(nameof(IsApkInstalling));
             OnPropertyChanged(nameof(IsApkDone));
+            OnPropertyChanged(nameof(IsApkTargetUnlocked));
         }
     }
     public bool IsApkDropZone => ApkStage == ApkPageStage.DropZone;
     public bool IsApkConfirming => ApkStage == ApkPageStage.Confirming;
     public bool IsApkInstalling => ApkStage == ApkPageStage.Installing;
     public bool IsApkDone => ApkStage == ApkPageStage.Done;
+    // One run goes to one device.
+    public bool IsApkTargetUnlocked => !IsApkInstalling;
 
     public BulkObservableCollection<ApkQueueItem> ApkQueue { get; } = new();
-    public string ApkInstallButtonLabel => ApkQueue.Count == 1 ? "Install" : $"Install all {ApkQueue.Count}";
+    // A phone only receives the file, so it says "send"; a TV really is installed to.
+    public string ApkInstallButtonLabel
+    {
+        get
+        {
+            var verb = IsApkTargetPhone ? "Send" : "Install";
+            return ApkQueue.Count == 1 ? verb : $"{verb} all {ApkQueue.Count}";
+        }
+    }
 
     public enum ApkInstallTarget { Tv, Phone }
 
@@ -195,11 +207,14 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
         get => _apkTarget;
         set
         {
+            // A finished run's summary belongs to the old target.
+            if (value != _apkTarget && IsApkDone) ResetApkQueue();
             _apkTarget = value;
             OnPropertyChanged(nameof(ApkTarget));
             OnPropertyChanged(nameof(IsApkTargetTv));
             OnPropertyChanged(nameof(IsApkTargetPhone));
             OnPropertyChanged(nameof(ApkInstallTargetLabel));
+            OnPropertyChanged(nameof(ApkInstallButtonLabel));
             if (value == ApkInstallTarget.Phone) RefreshSelectedInstallApkPhone();
         }
     }
@@ -224,9 +239,15 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
         SelectedInstallApkPhone = PairedDevices.FirstOrDefault(d => d.IsPrimary) ?? PairedDevices.FirstOrDefault();
     }
 
+    // Saved name of the connected TV, its IP if it has none.
+    private string? ConnectedTvName =>
+        App.SettingsStore.Settings.SavedTvs.FirstOrDefault(t => t.Host == App.TvAdbClient.ConnectedHost) is { Name.Length: > 0 } tv
+            ? tv.Name
+            : App.TvAdbClient.ConnectedHost;
+
     public string ApkInstallTargetLabel => ApkTarget == ApkInstallTarget.Tv
-        ? $"📺 Installing to {App.TvAdbClient.ConnectedHost}"
-        : SelectedInstallApkPhone != null ? $"📱 Installing to {SelectedInstallApkPhone.DeviceName}" : "📱 No paired phone found";
+        ? $"📺 Installing to {ConnectedTvName}"
+        : SelectedInstallApkPhone != null ? $"📱 Sending to {SelectedInstallApkPhone.DeviceName}" : "📱 No paired phone found";
 
     private int _apkInstalledCount;
     public int ApkInstalledCount
@@ -239,9 +260,21 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
     public int ApkFailedCount
     {
         get => _apkFailedCount;
-        set { _apkFailedCount = value; OnPropertyChanged(nameof(ApkFailedCount)); OnPropertyChanged(nameof(HasApkFailures)); }
+        set { _apkFailedCount = value; OnPropertyChanged(nameof(ApkFailedCount)); }
     }
-    public bool HasApkFailures => ApkFailedCount > 0;
+    private string _apkResultTitle = "";
+    public string ApkResultTitle
+    {
+        get => _apkResultTitle;
+        set { _apkResultTitle = value; OnPropertyChanged(nameof(ApkResultTitle)); }
+    }
+
+    private bool _showApkPhoneNote;
+    public bool ShowApkPhoneNote
+    {
+        get => _showApkPhoneNote;
+        set { _showApkPhoneNote = value; OnPropertyChanged(nameof(ShowApkPhoneNote)); }
+    }
 
     public event System.ComponentModel.PropertyChangedEventHandler? PropertyChanged;
 
@@ -962,8 +995,12 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
     private void AddApksToQueue(IEnumerable<string> paths)
     {
         var apks = paths.Where(p => File.Exists(p) && Path.GetExtension(p).Equals(".apk", StringComparison.OrdinalIgnoreCase));
-        foreach (var path in apks) ApkQueue.Add(new ApkQueueItem(path));
-        if (ApkQueue.Count > 0) ApkStage = ApkPageStage.Confirming;
+        var items = apks.Select(path => new ApkQueueItem(path)).ToList();
+        // Drop the finished run first, or its APKs would be installed again.
+        if (items.Count > 0 && IsApkDone) ResetApkQueue();
+        foreach (var item in items) ApkQueue.Add(item);
+        // A running queue picks the new items up by itself, no second Install click.
+        if (ApkQueue.Count > 0 && !IsApkInstalling) ApkStage = ApkPageStage.Confirming;
         OnPropertyChanged(nameof(ApkInstallButtonLabel));
     }
 
@@ -975,7 +1012,11 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
         OnPropertyChanged(nameof(ApkInstallButtonLabel));
     }
 
-    private void OnApkQueueCancelClick(object sender, RoutedEventArgs e)
+    private void OnApkQueueCancelClick(object sender, RoutedEventArgs e) => ResetApkQueue();
+
+    private void OnApkResultCloseClick(object sender, RoutedEventArgs e) => ResetApkQueue();
+
+    private void ResetApkQueue()
     {
         ApkQueue.Clear();
         ApkStage = ApkPageStage.DropZone;
@@ -1002,18 +1043,23 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
             return;
         }
 
+        // Fixed for the whole run, even if the TV/Phone toggle is clicked mid-install.
+        var target = ApkTarget;
+        var phone = SelectedInstallApkPhone;
+
         ApkStage = ApkPageStage.Installing;
         ApkInstalledCount = 0;
         ApkFailedCount = 0;
 
-        foreach (var item in ApkQueue)
+        // Not a foreach: the queue can gain or lose waiting items mid-run.
+        while (ApkQueue.FirstOrDefault(i => i.IsPending) is { } item)
         {
             item.Status = ApkQueueItemStatus.Installing;
             item.Progress = 0;
             item.StatusText = "Uploading…";
 
             Result<Unit> result;
-            if (ApkTarget == ApkInstallTarget.Tv)
+            if (target == ApkInstallTarget.Tv)
             {
                 result = await App.TvAdbClient.InstallApkAsync(item.LocalPath, args =>
                 {
@@ -1034,7 +1080,7 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
             else
             {
                 item.StatusText = "Sending to phone…";
-                result = await App.Watcher.PushApkAsync(SelectedInstallApkPhone!, item.LocalPath, progress =>
+                result = await App.Watcher.PushApkAsync(phone!, item.LocalPath, progress =>
                 {
                     Dispatcher.Invoke(() =>
                     {
@@ -1047,7 +1093,7 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
             if (result.IsSuccess)
             {
                 item.Status = ApkQueueItemStatus.Installed;
-                item.StatusText = ApkTarget == ApkInstallTarget.Tv ? "Installed" : "Sent — check your phone to finish installing";
+                item.StatusText = target == ApkInstallTarget.Tv ? "Installed" : "Sent — check your phone to finish installing";
                 ApkInstalledCount++;
             }
             else
@@ -1058,13 +1104,13 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
             }
         }
 
-        ApkStage = ApkPageStage.Done;
-    }
+        // A phone push only delivers the file, the install is confirmed on the phone.
+        var count = ApkFailedCount > 0 ? $"{ApkInstalledCount} of {ApkQueue.Count} " : "";
+        var action = target == ApkInstallTarget.Tv ? "installed on TV" : $"sent to {phone!.DeviceName}";
+        ApkResultTitle = count.Length > 0 ? count + action : char.ToUpper(action[0]) + action[1..];
+        ShowApkPhoneNote = target == ApkInstallTarget.Phone && ApkInstalledCount > 0;
 
-    private void OnApkQueueDoneClick(object sender, RoutedEventArgs e)
-    {
-        ApkQueue.Clear();
-        ApkStage = ApkPageStage.DropZone;
+        ApkStage = ApkPageStage.Done;
     }
 
     private void OnClearAllClick(object sender, RoutedEventArgs e)

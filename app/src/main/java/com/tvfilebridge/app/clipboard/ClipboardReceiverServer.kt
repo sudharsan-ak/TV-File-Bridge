@@ -479,7 +479,8 @@ class ClipboardReceiverServer(
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .build()
 
-        context.getSystemService(NotificationManager::class.java).notify(INSTALL_NOTIFICATION_ID, notification)
+        // Tagged by file, so each received APK keeps its own tap-to-install notification.
+        context.getSystemService(NotificationManager::class.java).notify(apkUri.toString(), INSTALL_NOTIFICATION_ID, notification)
     }
 
     private fun ensureInstallNotificationChannel() {
