@@ -1155,65 +1155,105 @@
             </TabControl>
         </DockPanel>
 
-        <ScrollViewer VerticalScrollBarVisibility="Auto" Margin="0,16,0,0" Visibility="{Binding IsChecked, ElementName=NavSettings, Converter={StaticResource BoolVisibility}}">
-            <StackPanel>
-                <Border Style="{StaticResource CardBorder}" Margin="0,0,0,20">
-                    <StackPanel>
-                        <TextBlock Text="This PC's IP address" FontWeight="Bold"/>
-                        <TextBlock FontSize="18" FontWeight="Bold" Foreground="{StaticResource TealBrush}" Margin="0,6,0,4">
-                            <Run Text="{Binding MyIpAddress, Mode=OneWay}"/>
-                            <Run Text=":"/>
-                            <Run Text="{Binding Text, ElementName=PortBox, Mode=OneWay}"/>
-                        </TextBlock>
-                        <TextBlock Text="Use this when adding this PC from the phone app's PC Sync screen."
-                                   Foreground="{StaticResource MutedTextBrush}" FontSize="12" TextWrapping="Wrap"/>
-                    </StackPanel>
-                </Border>
+        <DockPanel Margin="0,16,0,0" Visibility="{Binding IsChecked, ElementName=NavSettings, Converter={StaticResource BoolVisibility}}">
+        <DockPanel.Resources>
+            <!-- Slim dark scrollbar, the stock WPF one is a bright white strip on this background. -->
+            <Style TargetType="ScrollBar">
+                <Setter Property="Width" Value="6"/>
+                <Setter Property="MinWidth" Value="6"/>
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="ScrollBar">
+                            <Track x:Name="PART_Track" IsDirectionReversed="True">
+                                <Track.Thumb>
+                                    <Thumb>
+                                        <Thumb.Template>
+                                            <ControlTemplate TargetType="Thumb">
+                                                <Border Background="{StaticResource HairlineBrush}" CornerRadius="3"/>
+                                            </ControlTemplate>
+                                        </Thumb.Template>
+                                    </Thumb>
+                                </Track.Thumb>
+                            </Track>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+        </DockPanel.Resources>
+            <!-- One button for every tab, so switching tabs can't strand an unsaved change. -->
+            <Button DockPanel.Dock="Bottom" Content="Save settings" Style="{StaticResource AccentButton}" HorizontalAlignment="Left" Click="OnSaveSettingsClick" Margin="0,12,0,16"/>
+            <TabControl Padding="0">
+                <TabItem Header="General">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                        <StackPanel Margin="0,16,8,0">
+                        <Border Style="{StaticResource CardBorder}" Margin="0,0,0,20">
+                            <StackPanel>
+                                <TextBlock Text="This PC's IP address" FontWeight="Bold"/>
+                                <TextBlock FontSize="18" FontWeight="Bold" Foreground="{StaticResource TealBrush}" Margin="0,6,0,4">
+                                    <Run Text="{Binding MyIpAddress, Mode=OneWay}"/>
+                                    <Run Text=":"/>
+                                    <Run Text="{Binding Text, ElementName=PortBox, Mode=OneWay}"/>
+                                </TextBlock>
+                                <TextBlock Text="Use this when adding this PC from the phone app's PC Sync screen."
+                                           Foreground="{StaticResource MutedTextBrush}" FontSize="12" TextWrapping="Wrap"/>
+                            </StackPanel>
+                        </Border>
 
-                <TextBlock Text="DEVICE NAME" FontSize="11" FontWeight="Bold" Foreground="{StaticResource MutedTextBrush}" Margin="0,0,0,6"/>
-                <TextBox x:Name="DeviceNameBox" Margin="0,0,0,18"/>
+                        <TextBlock Text="DEVICE NAME" FontSize="11" FontWeight="Bold" Foreground="{StaticResource MutedTextBrush}" Margin="0,0,0,6"/>
+                        <TextBox x:Name="DeviceNameBox" Margin="0,0,0,18"/>
 
-                <TextBlock Text="PORT" FontSize="11" FontWeight="Bold" Foreground="{StaticResource MutedTextBrush}" Margin="0,0,0,6"/>
-                <TextBox x:Name="PortBox" Margin="0,0,0,18"/>
+                        <TextBlock Text="PORT" FontSize="11" FontWeight="Bold" Foreground="{StaticResource MutedTextBrush}" Margin="0,0,0,6"/>
+                        <TextBox x:Name="PortBox" Margin="0,0,0,18"/>
 
-                <TextBlock Text="MAX HISTORY ITEMS" FontSize="11" FontWeight="Bold" Foreground="{StaticResource MutedTextBrush}" Margin="0,0,0,6"/>
-                <TextBox x:Name="MaxHistoryBox" Margin="0,0,0,18"/>
+                        <TextBlock Text="MAX HISTORY ITEMS" FontSize="11" FontWeight="Bold" Foreground="{StaticResource MutedTextBrush}" Margin="0,0,0,6"/>
+                        <TextBox x:Name="MaxHistoryBox" Margin="0,0,0,18"/>
 
-                <CheckBox x:Name="LaunchAtStartupCheck" Content="Launch at Windows startup" Margin="0,0,0,18"/>
+                        <CheckBox x:Name="LaunchAtStartupCheck" Content="Launch at Windows startup" Margin="0,0,0,18"/>
+                        </StackPanel>
+                    </ScrollViewer>
+                </TabItem>
+                <TabItem Header="Phone Sync">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                        <StackPanel Margin="0,16,8,0">
+                        <TextBlock Text="AUTO-SEND TO PRIMARY PHONE" FontSize="11" FontWeight="Bold" Foreground="{StaticResource MutedTextBrush}" Margin="0,0,0,8"/>
+                        <CheckBox x:Name="AutoSendTextCheck" Content="Text" Margin="0,0,0,8"/>
+                        <CheckBox x:Name="AutoSendFilesCheck" Content="Files" Margin="0,0,0,8"/>
+                        <CheckBox x:Name="AutoSendFoldersCheck" Content="Folders" Margin="0,0,0,8"/>
+                        <CheckBox x:Name="AutoSendImagesCheck" Content="Copy images to phone clipboard" Margin="0,0,0,8"/>
+                        <CheckBox x:Name="SendImagesAsFileCheck" Content="Send images to phone as files" Margin="0,0,0,4"/>
+                        <TextBlock Text="All off by default - copying something sensitive (a password, etc.) won't be sent unless the matching toggle is on. Turn one on only while you actually want that live sync. If both image options are on, &quot;Send as files&quot; takes over for that copy."
+                                   Foreground="{StaticResource MutedTextBrush}" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,20"/>
 
-                <TextBlock Text="AUTO-SEND TO PRIMARY PHONE" FontSize="11" FontWeight="Bold" Foreground="{StaticResource MutedTextBrush}" Margin="0,0,0,8"/>
-                <CheckBox x:Name="AutoSendImagesCheck" Content="Copy images to phone clipboard" Margin="0,0,0,8"/>
-                <CheckBox x:Name="SendImagesAsFileCheck" Content="Send images to phone as files" Margin="0,0,0,8"/>
-                <CheckBox x:Name="AutoSendTextCheck" Content="Text" Margin="0,0,0,8"/>
-                <CheckBox x:Name="AutoSendFilesCheck" Content="Files" Margin="0,0,0,8"/>
-                <CheckBox x:Name="AutoSendFoldersCheck" Content="Folders" Margin="0,0,0,4"/>
-                <TextBlock Text="All off by default - copying something sensitive (a password, etc.) won't be sent unless the matching toggle is on. Turn one on only while you actually want that live sync. If both image options are on, &quot;Send as files&quot; takes over for that copy."
-                           Foreground="{StaticResource MutedTextBrush}" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,20"/>
-
-                <TextBlock Text="RECEIVE FILES FROM PHONE" FontSize="11" FontWeight="Bold" Foreground="{StaticResource MutedTextBrush}" Margin="0,0,0,8"/>
-                <CheckBox x:Name="ReceiveFilesCheck" Content="Accept files sent via Copy to PC" Margin="0,0,0,8" Checked="OnReceiveFilesCheckChanged" Unchecked="OnReceiveFilesCheckChanged"/>
-                <StackPanel x:Name="ReceiveFilesFolderPanel" Margin="0,0,0,8">
-                    <TextBlock Text="SAVE LOCATION" FontSize="11" FontWeight="Bold" Foreground="{StaticResource MutedTextBrush}" Margin="0,0,0,6"/>
-                    <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="Auto"/>
-                        </Grid.ColumnDefinitions>
-                        <TextBox x:Name="ReceivedFilesFolderBox" Grid.Column="0" IsReadOnly="True" Margin="0,0,8,0"/>
-                        <Button Grid.Column="1" Content="Browse" Style="{StaticResource FlatButton}" Click="OnBrowseReceivedFilesFolderClick"/>
-                    </Grid>
-                </StackPanel>
-                <TextBlock Text="If no location is chosen, files are saved to Downloads\TV File Bridge."
-                           Foreground="{StaticResource MutedTextBrush}" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,20"/>
-
-                <TextBlock Text="REMOTE KEYBOARD" FontSize="11" FontWeight="Bold" Foreground="{StaticResource MutedTextBrush}" Margin="0,0,0,8"/>
-                <CheckBox x:Name="AutoDetectArrowModeCheck" Content="Switch the arrow keys automatically when a video plays" Margin="0,0,0,6"/>
-                <TextBlock Text="Off by default. Some TVs - Sony sets among them - report their HDMI input as permanently playing, which makes the arrows switch at the wrong time. The V key and the on-screen toggle always work regardless."
-                           Foreground="{StaticResource MutedTextBrush}" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,20"/>
-
-                <Button Content="Save settings" Style="{StaticResource AccentButton}" HorizontalAlignment="Left" Click="OnSaveSettingsClick" Margin="0,0,0,16"/>
-            </StackPanel>
-            </ScrollViewer>
+                        <TextBlock Text="RECEIVE FILES FROM PHONE" FontSize="11" FontWeight="Bold" Foreground="{StaticResource MutedTextBrush}" Margin="0,0,0,8"/>
+                        <CheckBox x:Name="ReceiveFilesCheck" Content="Accept files sent via Copy to PC" Margin="0,0,0,8" Checked="OnReceiveFilesCheckChanged" Unchecked="OnReceiveFilesCheckChanged"/>
+                        <StackPanel x:Name="ReceiveFilesFolderPanel" Margin="0,0,0,8">
+                            <TextBlock Text="SAVE LOCATION" FontSize="11" FontWeight="Bold" Foreground="{StaticResource MutedTextBrush}" Margin="0,0,0,6"/>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBox x:Name="ReceivedFilesFolderBox" Grid.Column="0" IsReadOnly="True" Margin="0,0,8,0"/>
+                                <Button Grid.Column="1" Content="Browse" Style="{StaticResource FlatButton}" Click="OnBrowseReceivedFilesFolderClick"/>
+                            </Grid>
+                        </StackPanel>
+                        <TextBlock Text="If no location is chosen, files are saved to Downloads\TV File Bridge."
+                                   Foreground="{StaticResource MutedTextBrush}" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,20"/>
+                        </StackPanel>
+                    </ScrollViewer>
+                </TabItem>
+                <TabItem Header="TV Remote">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                        <StackPanel Margin="0,16,8,0">
+                        <TextBlock Text="REMOTE KEYBOARD" FontSize="11" FontWeight="Bold" Foreground="{StaticResource MutedTextBrush}" Margin="0,0,0,8"/>
+                        <CheckBox x:Name="AutoDetectArrowModeCheck" Content="Switch the arrow keys automatically when a video plays" Margin="0,0,0,6"/>
+                        <TextBlock Text="Off by default. Some TVs - Sony sets among them - report their HDMI input as permanently playing, which makes the arrows switch at the wrong time. The V key and the on-screen toggle always work regardless."
+                                   Foreground="{StaticResource MutedTextBrush}" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,20"/>
+                        </StackPanel>
+                    </ScrollViewer>
+                </TabItem>
+            </TabControl>
+        </DockPanel>
 
         <ScrollViewer Margin="0,16,0,0" VerticalScrollBarVisibility="Auto" Visibility="{Binding IsChecked, ElementName=NavSendFiles, Converter={StaticResource BoolVisibility}}">
         <ScrollViewer.Resources>
