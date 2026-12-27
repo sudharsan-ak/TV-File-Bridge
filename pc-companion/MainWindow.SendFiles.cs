@@ -186,7 +186,8 @@ public partial class MainWindow
 
         for (var i = 0; i < files.Length; i++)
         {
-            if (App.TvAdbClient.ConnectedHost != host) return Result<Unit>.Failure("The TV connection changed");
+            // No host at all means it dropped, which PushAsync reports better.
+            if (App.TvAdbClient.ConnectedHost is { } current && current != host) return Result<Unit>.Failure("The TV connection changed");
 
             var targetDir = remoteDir;
             if (item.IsFolder)

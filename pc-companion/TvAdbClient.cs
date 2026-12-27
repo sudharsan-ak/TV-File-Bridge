@@ -71,8 +71,74 @@ public class TvAdbClient
     public string? ConnectedHost { get; private set; }
     public int? ConnectedPort { get; private set; }
 
+    /// <summary>Raised when the TV dropped and one reconnect attempt didn't bring it back. May arrive off the UI thread.</summary>
+    public event Action? ConnectionLost;
+
+    private const string LostMessage = "Lost connection to the TV. Check that it's on, then reconnect from the Devices page.";
+    private string NotConnectedMessage => _lost ? LostMessage : "Not connected";
+
+    private bool _lost;
+    private readonly SemaphoreSlim _deviceLock = new(1, 1);
+
     /// <summary>Exposes the underlying AdbClient/DeviceData for TvCursorBridge's port-forward setup - that needs the raw client/device pair, not the higher-level shell/push/pull helpers this class otherwise wraps them in.</summary>
-    internal (AdbClient Client, DeviceData Device)? RawConnection => _device is { } device ? (_client, device) : null;
+    internal async Task<(AdbClient Client, DeviceData Device)?> GetRawConnectionAsync() =>
+        await GetDeviceAsync() is { } device ? (_client, device) : null;
+
+    /// <summary>
+    /// The device to run the next command on, or null if there isn't one.
+    /// A DeviceData carries adb's transport id, which dies whenever the TV
+    /// drops or the adb server restarts, so it is looked up again every time
+    /// rather than reused from ConnectAsync. If the TV is no longer listed,
+    /// this reconnects once before giving up.
+    /// </summary>
+    private async Task<DeviceData?> GetDeviceAsync()
+    {
+        await _deviceLock.WaitAsync();
+        try
+        {
+            if (ConnectedHost is not { } host || ConnectedPort is not { } port) return null;
+
+            DeviceData? found = null;
+            try
+            {
+                EnsureServerStarted();
+                found = await FindOnlineAsync($"{host}:{port}");
+                if (found == null)
+                {
+                    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+                    // adb keeps a dead transport around as "offline" and won't
+                    // redial it until it is disconnected.
+                    try { await _client.DisconnectAsync(host, port, timeout.Token); } catch (Exception) { /* nothing to drop */ }
+                    await _client.ConnectAsync(host, port, timeout.Token);
+                    found = await FindOnlineAsync($"{host}:{port}");
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[TvAdbClient] reconnect failed: {ex.Message}");
+            }
+
+            // The user may have disconnected or switched TVs while this was waiting.
+            if (ConnectedHost != host || ConnectedPort != port) return null;
+
+            if (found == null)
+            {
+                Disconnect();
+                _lost = true;
+                ConnectionLost?.Invoke();
+                return null;
+            }
+            return _device = found;
+        }
+        finally
+        {
+            _deviceLock.Release();
+        }
+    }
+
+    private async Task<DeviceData?> FindOnlineAsync(string serial) =>
+        (await _client.GetDevicesAsync(CancellationToken.None))
+            .FirstOrDefault(d => d.Serial == serial && d.State == DeviceState.Online);
 
     private static string AdbExePath => Path.Combine(AppContext.BaseDirectory, "Assets", "adb", "adb.exe");
 
@@ -90,6 +156,7 @@ public class TvAdbClient
             }
             ConnectedHost = host;
             ConnectedPort = port;
+            _lost = false;
             return Result<Unit>.Success(Unit.Value);
         }
         catch (Exception ex)
@@ -103,6 +170,7 @@ public class TvAdbClient
 
     public void Disconnect()
     {
+        _lost = false;
         _device = null;
         ConnectedHost = null;
         ConnectedPort = null;
@@ -117,7 +185,7 @@ public class TvAdbClient
 
     public async Task<Result<List<TvFile>>> ListAsync(string path)
     {
-        if (_device is not { } device) return Result<List<TvFile>>.Failure("Not connected");
+        if (await GetDeviceAsync() is not { } device) return Result<List<TvFile>>.Failure(NotConnectedMessage);
         try
         {
             var listPath = path.EndsWith('/') ? path : path + "/";
@@ -190,7 +258,7 @@ public class TvAdbClient
 
     public async Task<Result<Unit>> PullAsync(string remotePath, string localPath)
     {
-        if (_device is not { } device) return Result<Unit>.Failure("Not connected");
+        if (await GetDeviceAsync() is not { } device) return Result<Unit>.Failure(NotConnectedMessage);
         try
         {
             using var service = new SyncService(device);
@@ -213,7 +281,7 @@ public class TvAdbClient
     /// </summary>
     public async Task<Result<Unit>> InstallApkAsync(string localApkPath, Action<InstallProgressEventArgs> onProgress)
     {
-        if (_device is not { } device) return Result<Unit>.Failure("Not connected");
+        if (await GetDeviceAsync() is not { } device) return Result<Unit>.Failure(NotConnectedMessage);
         try
         {
             await using var stream = File.OpenRead(localApkPath);
@@ -228,7 +296,7 @@ public class TvAdbClient
 
     public async Task<Result<Unit>> PushAsync(string localPath, string remoteDir, Action<double>? onProgress = null)
     {
-        if (_device is not { } device) return Result<Unit>.Failure("Not connected");
+        if (await GetDeviceAsync() is not { } device) return Result<Unit>.Failure(NotConnectedMessage);
         try
         {
             var fileName = Path.GetFileName(localPath);
@@ -252,7 +320,7 @@ public class TvAdbClient
     /// </summary>
     public async Task<Result<string>> RenameAsync(string path, string newName)
     {
-        if (_device is not { } device) return Result<string>.Failure("Not connected");
+        if (await GetDeviceAsync() is not { } device) return Result<string>.Failure(NotConnectedMessage);
         try
         {
             var parent = path[..path.LastIndexOf('/')];
@@ -440,7 +508,7 @@ public class TvAdbClient
     /// <summary>Runs an arbitrary shell command on the connected TV and returns its combined output - the general-purpose primitive the key/settings/launch helpers above are built on.</summary>
     public async Task<Result<string>> ShellAsync(string command)
     {
-        if (_device is not { } device) return Result<string>.Failure("Not connected");
+        if (await GetDeviceAsync() is not { } device) return Result<string>.Failure(NotConnectedMessage);
         try
         {
             var receiver = new ConsoleOutputReceiver();
@@ -500,7 +568,7 @@ public class TvAdbClient
 
     public async Task<Result<Unit>> DeleteAsync(string path)
     {
-        if (_device is not { } device) return Result<Unit>.Failure("Not connected");
+        if (await GetDeviceAsync() is not { } device) return Result<Unit>.Failure(NotConnectedMessage);
         try
         {
             var receiver = new ConsoleOutputReceiver();

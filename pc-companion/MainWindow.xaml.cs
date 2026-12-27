@@ -305,6 +305,7 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
         SourceInitialized += (_, _) => ApplyTitleBarTheme();
         RefreshPairedDevices();
         RefreshSavedTvs();
+        App.TvAdbClient.ConnectionLost += () => Dispatcher.BeginInvoke(OnTvConnectionLost);
 
         DeviceNameBox.Text = App.SettingsStore.Settings.DeviceName;
         PortBox.Text = App.SettingsStore.Settings.Port.ToString();
@@ -355,6 +356,19 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
         ApplyTvViewMode();
         RefreshSavedTvs();
         await RefreshTvFilesAsync();
+    }
+
+    /// <summary>Same screen reset as pressing Disconnect, so no page keeps showing a TV that is gone.</summary>
+    private void OnTvConnectionLost()
+    {
+        // A connect made since the event was raised wins.
+        if (App.TvAdbClient.IsConnected) return;
+
+        TvFiles.Clear();
+        TvConnectPanel.Visibility = Visibility.Visible;
+        TvBrowserPanel.Visibility = Visibility.Collapsed;
+        TvStatusText.Text = "Lost connection to the TV.";
+        RefreshSavedTvs();
     }
 
     private void ApplyTitleBarTheme()

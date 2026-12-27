@@ -43,7 +43,7 @@ public class TvCursorBridge
         CloseSocket();
         if (!_forwardActive)
         {
-            if (_tvAdbClient.RawConnection is not { } connection) return false;
+            if (await _tvAdbClient.GetRawConnectionAsync() is not { } connection) return false;
             try
             {
                 await connection.Client.CreateForwardAsync(connection.Device, $"tcp:{LocalForwardPort}", $"tcp:{RemoteCommandPort}", allowRebind: true, CancellationToken.None);
