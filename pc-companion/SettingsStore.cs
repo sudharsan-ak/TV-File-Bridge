@@ -18,6 +18,11 @@ public class SettingsStore
     public SettingsStore()
     {
         Settings = Load();
+        if (string.IsNullOrEmpty(Settings.DeviceId))
+        {
+            Settings.DeviceId = Guid.NewGuid().ToString();
+            Save();
+        }
     }
 
     private AppSettings Load()

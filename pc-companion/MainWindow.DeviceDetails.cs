@@ -15,6 +15,7 @@ public partial class MainWindow
         {
             new("IP address", device.IpAddress, Copyable: true),
             new("Primary", device.IsPrimary ? "Yes" : "No"),
+            new("Recognized by", device.PhoneId != null ? "Permanent ID" : "IP address only"),
             new("Paired on", device.PairedAt.ToString("g")),
             new("Last heard from", device.LastSeenAt?.ToString("g") ?? "Never"),
         };

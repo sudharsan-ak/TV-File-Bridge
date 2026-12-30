@@ -15,6 +15,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -40,12 +42,14 @@ data class PcFileTransfer(
     val errorMessage: String? = null,
 )
 
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 private data class FilePushHeader(
     val type: String = "file",
     val deviceName: String,
     val fileName: String,
     val fileByteLength: Long,
+    @EncodeDefault val deviceId: String = DeviceIdentity.id,
 )
 
 /**

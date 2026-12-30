@@ -40,6 +40,10 @@ import kotlinx.coroutines.launch
  * Activity/tab and matches AdbConnectionManager's app-lifetime connection.
  */
 class AppContainer(val appContext: Context) {
+    init {
+        com.tvfilebridge.app.clipboard.DeviceIdentity.init(appContext)
+    }
+
     val connectionModeStore = ConnectionModeStore(appContext)
     val connectionManager = AdbConnectionManager(appContext, connectionModeStore)
     val deviceStore = DeviceStore(appContext)
@@ -60,7 +64,7 @@ class AppContainer(val appContext: Context) {
     val clipboardSendLog = ClipboardSendLog()
     val receivedFilesFolderStore = ReceivedFilesFolderStore(appContext)
     val receivedFileTransferManager = ReceivedFileTransferManager()
-    val clipboardReceiverServer = ClipboardReceiverServer(appContext, receivedFilesFolderStore, clipboardSendLog, receivedFileTransferManager)
+    val clipboardReceiverServer = ClipboardReceiverServer(appContext, receivedFilesFolderStore, clipboardSendLog, receivedFileTransferManager, pcDeviceStore)
     val pcFileTransferManager = PcFileTransferManager(appContext, clipboardSendLog, pcDiscovery, pcDeviceStore)
     val pcFileRepository = PcFileRepository(pcDiscovery, pcDeviceStore)
     val pcThumbnailRepository = PcThumbnailRepository(appContext, pcFileRepository)

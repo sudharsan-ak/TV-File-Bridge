@@ -20,6 +20,14 @@ class SonyAuthStore(private val context: Context) {
         context.sonyAuthDataStore.edit { prefs -> prefs[cookieKey(host)] = cookie }
     }
 
+    /** Keeps the pairing when a TV's address changes. */
+    suspend fun move(fromHost: String, toHost: String) {
+        if (fromHost == toHost) return
+        context.sonyAuthDataStore.edit { prefs ->
+            prefs.remove(cookieKey(fromHost))?.let { prefs[cookieKey(toHost)] = it }
+        }
+    }
+
     suspend fun clearCookie(host: String) {
         context.sonyAuthDataStore.edit { prefs -> prefs.remove(cookieKey(host)) }
     }

@@ -343,8 +343,15 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
     private async Task AutoConnectTvAsync(SavedTv tv)
     {
         TvStatusText.Text = "Reconnecting to last TV…";
-        var result = await App.TvAdbClient.ConnectAsync(tv.Host, tv.Port);
-        if (!result.IsSuccess)
+        // Quick search only, so a TV that is switched off doesn't hold startup up.
+        var host = await LocateTvAsync(tv, PhoneFinder.QuickBlocks) ?? tv.Host;
+        var result = await App.TvAdbClient.ConnectAsync(host, tv.Port);
+        if (result.IsSuccess)
+        {
+            if (FindSavedTv(tv.Host, tv.Port) is { } moved) MoveTv(moved, host, tv.Port);
+            await SaveTvMacAsync(host, tv.Port);
+        }
+        else
         {
             TvStatusText.Text = "";
             return;
@@ -460,40 +467,34 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
         new TvPowerWindow(App.SonyControl, tv.Host).ShowDialog();
     }
 
-    private void OnTvSectionRenameClick(object sender, RoutedEventArgs e)
-    {
-        if ((sender as FrameworkElement)?.Tag is not SavedTv tv) return;
-
-        var dialog = new RenameDeviceWindow(tv.Name);
-        if (dialog.ShowDialog() != true) return;
-
-        var stored = App.SettingsStore.Settings.SavedTvs.FirstOrDefault(t => t.Host == tv.Host && t.Port == tv.Port);
-        if (stored == null) return;
-        stored.Name = dialog.NewName;
-        App.SettingsStore.Save();
-        RefreshSavedTvs();
-    }
-
     /// <summary>
     /// Handles a TV whose IP changed since it was saved - the dialog itself
     /// connects (so a bad IP shows its error without leaving this handler),
     /// then the stored entry's Host is updated in place and this becomes the
     /// active TV, same as a normal successful connect.
     /// </summary>
-    private void OnTvSectionReconnectClick(object sender, RoutedEventArgs e)
+    private async void OnTvSectionReconnectClick(object sender, RoutedEventArgs e)
     {
         if ((sender as FrameworkElement)?.Tag is not SavedTv tv) return;
+        if (sender is not System.Windows.Controls.Button button) return;
 
-        var dialog = new ReconnectTvWindow(App.TvAdbClient, tv.Host, tv.Port);
-        if (dialog.ShowDialog() != true) return;
+        button.IsEnabled = false;
+        button.Content = "Searching…";
+        var host = await LocateTvAsync(tv, int.MaxValue);
+        var connected = host != null && (await App.TvAdbClient.ConnectAsync(host, tv.Port)).IsSuccess;
+        button.Content = "Reconnect";
+        button.IsEnabled = true;
 
-        var stored = App.SettingsStore.Settings.SavedTvs.FirstOrDefault(t => t.Host == tv.Host && t.Port == tv.Port);
-        if (stored != null)
+        if (!connected)
         {
-            stored.Host = dialog.NewHost;
-            App.SettingsStore.Save();
+            // Not found or refused: ask for the address, as before.
+            var dialog = new ReconnectTvWindow(App.TvAdbClient, tv.Host, tv.Port);
+            if (dialog.ShowDialog() != true) return;
+            host = dialog.NewHost;
         }
 
+        if (FindSavedTv(tv.Host, tv.Port) is { } stored) MoveTv(stored, host!, tv.Port);
+        await SaveTvMacAsync(host!, tv.Port);
         RefreshSavedTvs();
     }
 
@@ -510,6 +511,7 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
         settings.SavedTvs.RemoveAll(t => t.Host == dialog.TvHost && t.Port == dialog.TvPort);
         settings.SavedTvs.Add(new SavedTv { Name = dialog.TvName, Host = dialog.TvHost, Port = dialog.TvPort });
         App.SettingsStore.Save();
+        _ = SaveTvMacAsync(dialog.TvHost, dialog.TvPort);
 
         RefreshSavedTvs();
     }
@@ -1300,11 +1302,12 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
         if (button != null) button.IsEnabled = false;
 
         App.Server.Restart();
-        var reachable = await App.Watcher.PingAsync(device);
+        var reachable = await App.Watcher.PingAsync(device, searchWholeNetwork: true);
+        RefreshPairedDevices();
 
         if (button != null) button.IsEnabled = true;
         AppDialog.ShowInfo(
-            reachable ? $"Reconnected - {device.DeviceName} is reachable." : $"Couldn't reach {device.DeviceName}. Make sure its app is open and on the same Wi-Fi.",
+            reachable ? $"Reconnected - {device.DeviceName} is at {device.IpAddress}." : $"Couldn't reach {device.DeviceName}. Make sure its app is open and on the same Wi-Fi.",
             "Reconnect");
     }
 
@@ -1371,6 +1374,7 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
         }
 
         RememberTv(host, port);
+        await SaveTvMacAsync(host, port);
 
         TvStatusText.Text = "Connected.";
         TvConnectPanel.Visibility = Visibility.Collapsed;
@@ -1389,8 +1393,9 @@ public partial class MainWindow : Window, System.ComponentModel.INotifyPropertyC
     private void RememberTv(string host, int port)
     {
         var settings = App.SettingsStore.Settings;
-        settings.SavedTvs.RemoveAll(t => t.Host == host && t.Port == port);
-        settings.SavedTvs.Add(new SavedTv { Name = host, Host = host, Port = port });
+        var tv = FindSavedTv(host, port) ?? new SavedTv { Name = host, Host = host, Port = port };
+        settings.SavedTvs.Remove(tv);
+        settings.SavedTvs.Add(tv);
         App.SettingsStore.Save();
     }
 

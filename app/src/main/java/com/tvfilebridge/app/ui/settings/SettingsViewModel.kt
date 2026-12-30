@@ -6,6 +6,8 @@ import android.util.Log
 import com.tvfilebridge.app.connection.AdbConnectionManager
 import com.tvfilebridge.app.connection.ConnectionState
 import com.tvfilebridge.app.connection.FailureReason
+import com.tvfilebridge.app.connection.TvReconnector
+import com.tvfilebridge.app.remote.SonyAuthStore
 import com.tvfilebridge.app.cursor.TV_COMPANION_ACCESSIBILITY_SERVICE
 import com.tvfilebridge.app.cursor.TvCompanionInstaller
 import com.tvfilebridge.app.data.DeviceStore
@@ -49,6 +51,8 @@ class SettingsViewModel(
     private val tvCompanionInstaller: TvCompanionInstaller,
     private val wakeScheduleStore: WakeScheduleStore,
     private val wakeAlarmScheduler: WakeAlarmScheduler,
+    private val tvReconnector: TvReconnector,
+    private val sonyAuthStore: SonyAuthStore,
 ) : ViewModel() {
 
     val uiState: StateFlow<SettingsUiState> = combine(
@@ -113,6 +117,16 @@ class SettingsViewModel(
         }
     }
 
+    fun editDevice(device: SavedDevice, name: String, host: String, port: Int) {
+        viewModelScope.launch {
+            val moved = host != device.host || port != device.port
+            if (moved) connectionManager.disconnectDevice(device.id)
+            // The MAC stays: this is the same TV, so a mistyped address is still recoverable.
+            deviceStore.updateDevice(device.copy(name = name, host = host, port = port))
+            sonyAuthStore.move(device.host, host)
+        }
+    }
+
     fun deleteDevice(id: String) {
         viewModelScope.launch {
             connectionManager.disconnectDevice(id)
@@ -122,14 +136,13 @@ class SettingsViewModel(
 
     fun connectTo(device: SavedDevice) {
         viewModelScope.launch {
-            val success = connectionManager.connectSuspending(device.id, device.host, device.port)
+            val success = tvReconnector.connect(device)
             if (success) {
                 deviceStore.markConnected(device.id)
-                if (device.macAddress == null) {
-                    remoteControlRepository.fetchMacAddress()
-                        .onSuccess { mac -> if (mac != null) deviceStore.updateMacAddress(device.id, mac) }
-                        .onFailure { Log.w("SettingsViewModel", "Could not read TV MAC for Wake-on-LAN: ${it.message}") }
-                }
+                // Read every time: it can differ per network, and reconnecting relies on it.
+                remoteControlRepository.fetchMacAddress()
+                    .onSuccess { mac -> if (mac != null) deviceStore.updateMacAddress(device.id, mac) }
+                    .onFailure { Log.w("SettingsViewModel", "Could not read TV MAC: ${it.message}") }
                 if (tvCompanionInstaller.isInstalled()) {
                     remoteControlRepository.ensureCursorAccessibilityEnabled(TV_COMPANION_ACCESSIBILITY_SERVICE)
                 }

@@ -4,6 +4,8 @@ import android.os.Build
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -27,6 +29,7 @@ data class PcFile(
     val totalBytes: Long? = null, // drive rows only: total capacity, sizeBytes is free space
 )
 
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 private data class PcRequestHeader(
     val type: String,
@@ -35,6 +38,7 @@ private data class PcRequestHeader(
     val newName: String? = null,
     val fileName: String? = null,
     val fileByteLength: Long = 0L,
+    @EncodeDefault val deviceId: String = DeviceIdentity.id,
 )
 
 /**

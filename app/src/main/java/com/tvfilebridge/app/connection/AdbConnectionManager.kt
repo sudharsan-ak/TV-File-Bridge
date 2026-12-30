@@ -32,6 +32,7 @@ import java.net.UnknownHostException
 
 private const val TAG = "AdbConnectionManager"
 private const val HEARTBEAT_INTERVAL_MS = 20_000L
+private const val KNOWN_CHECK_TIMEOUT_MS = 2_000
 
 /**
  * Owns every live ADB connection, keyed by SavedDevice id - a TV and a Fire
@@ -172,12 +173,42 @@ class AdbConnectionManager(context: Context, private val connectionModeStore: Co
      */
     suspend fun connectSuspending(deviceId: String, host: String, port: Int = 5555): Boolean {
         val session = sessionsLock.withLock {
-            sessions.getOrPut(deviceId) { Session(host, port) }
+            val current = sessions[deviceId]
+            if (current != null && current.host == host && current.port == port) {
+                current
+            } else {
+                // The TV's address changed, the old session points nowhere.
+                current?.let { old ->
+                    stopHeartbeat(old)
+                    closeSession(old)
+                }
+                Session(host, port).also { sessions[deviceId] = it }
+            }
         }
         val success = session.lock.withLock { connectSessionLocked(deviceId, session) }
         if (success) setActive(deviceId)
         return success
     }
+
+    /** True if the TV at this address already allows this phone's key. Never makes the TV prompt. */
+    suspend fun isKnown(host: String, port: Int): Boolean = withContext(Dispatchers.IO) {
+        keyPair // generates the key files on first use
+        AdbKnownCheck.isKnown(host, port, File(appContext.filesDir, "adb_keys/adbkey").readText(), KNOWN_CHECK_TIMEOUT_MS)
+    }
+
+    /** Whether any network interface of the TV at this address has [mac]. Only for TVs that passed [isKnown]. */
+    suspend fun hasMac(host: String, port: Int, mac: String): Boolean = withContext(Dispatchers.IO) {
+        runCatching {
+            Dadb.create(host, port, keyPair, KNOWN_CHECK_TIMEOUT_MS, KNOWN_CHECK_TIMEOUT_MS * 2).use {
+                it.shell("ip addr show").output.contains("link/ether $mac", ignoreCase = true)
+            }
+        }.getOrDefault(false)
+    }
+
+    fun showSearching(deviceId: String, host: String) = updateState(deviceId, ConnectionState.Connecting(host))
+
+    fun showNotFound(deviceId: String, host: String) =
+        updateState(deviceId, ConnectionState.Failed(host, FailureReason.TIMEOUT))
 
     private suspend fun connectSessionLocked(deviceId: String, session: Session, restartHeartbeat: Boolean = true): Boolean =
         withContext(Dispatchers.IO) {

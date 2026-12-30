@@ -619,8 +619,8 @@
                                                     Click="OnTvSectionPowerClick" Tag="{Binding}"/>
                                             <Button Content="Details" Style="{StaticResource FlatButton}" Margin="0,0,6,0"
                                                     Click="OnTvDetailsClick" Tag="{Binding}"/>
-                                            <Button Content="Rename" Style="{StaticResource FlatButton}" Margin="0,0,6,0"
-                                                    Click="OnTvSectionRenameClick" Tag="{Binding}"/>
+                                            <Button Content="Edit" Style="{StaticResource FlatButton}" Margin="0,0,6,0"
+                                                    Click="OnTvSectionEditClick" Tag="{Binding}"/>
                                             <Button Content="Forget" Style="{StaticResource FlatButton}"
                                                     Click="OnTvSectionForgetClick" Tag="{Binding}"/>
                                         </StackPanel>
@@ -846,8 +846,8 @@
                                                 <TextBlock Text="{Binding Port, StringFormat='Port {0}'}" Foreground="{StaticResource MutedTextBrush}" FontSize="11" Margin="0,2,0,0"/>
                                             </StackPanel>
                                             <StackPanel Grid.Column="1" Orientation="Horizontal">
-                                                <Button Content="Rename" Style="{StaticResource FlatButton}" Margin="0,0,6,0"
-                                                        Click="OnTvSectionRenameClick" Tag="{Binding}"/>
+                                                <Button Content="Edit" Style="{StaticResource FlatButton}" Margin="0,0,6,0"
+                                                        Click="OnTvSectionEditClick" Tag="{Binding}"/>
                                                 <Button Content="View screen" Style="{StaticResource FlatButton}"
                                                         Click="OnScreenViewClick" Tag="{Binding}"/>
                                             </StackPanel>

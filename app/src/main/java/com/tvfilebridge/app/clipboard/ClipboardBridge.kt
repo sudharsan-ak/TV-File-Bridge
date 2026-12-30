@@ -5,6 +5,8 @@ import android.net.Uri
 import android.os.Build
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -14,12 +16,14 @@ import java.net.Socket
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 private data class PushHeader(
     val type: String, // "text" or "image"
     val deviceName: String,
     val text: String? = null,
     val imageByteLength: Int = 0,
+    @EncodeDefault val deviceId: String = DeviceIdentity.id,
 )
 
 private const val PUSH_TIMEOUT_MS = 120_000
@@ -76,7 +80,8 @@ class ClipboardBridge(
      * afterward, so no PC-side change was needed for this to already work.
      */
     suspend fun ping(device: PcDevice, timeoutMs: Int = 5000): PushResult = withContext(Dispatchers.IO) {
-        val resolved = resolveDevice(device)
+        // Reconnect is asked for by hand, so it searches the whole subnet.
+        val resolved = PcConnectionResolver.resolve(device, pcDiscovery, pcDeviceStore, maxBlocks = Int.MAX_VALUE)
         runCatching {
             connectSocket(resolved.host, resolved.port).use { socket ->
                 socket.soTimeout = timeoutMs

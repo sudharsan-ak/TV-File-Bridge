@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using System.ComponentModel;
 using System.Globalization;
 using System.IO;
@@ -165,6 +166,25 @@ public class TvAdbClient
             ConnectedHost = null;
             ConnectedPort = null;
             return Result<Unit>.Failure(ex.Message);
+        }
+    }
+
+    /// <summary>MAC of whichever of the connected TV's interfaces holds <paramref name="host"/>, or null.</summary>
+    public async Task<string?> GetMacAsync(string host)
+    {
+        if (await GetDeviceAsync() is not { } device) return null;
+        try
+        {
+            var output = new ConsoleOutputReceiver();
+            await _client.ExecuteRemoteCommandAsync("ip addr", device, output, CancellationToken.None);
+            var block = Regex.Split(output.ToString().Replace("\r", ""), @"(?m)^(?=\d+:)").FirstOrDefault(b => b.Contains($"inet {host}/"));
+            var mac = Regex.Match(block ?? "", @"link/ether ([0-9a-f:]{17})");
+            return mac.Success ? mac.Groups[1].Value : null;
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"[TvAdbClient] could not read MAC: {ex.Message}");
+            return null;
         }
     }
 

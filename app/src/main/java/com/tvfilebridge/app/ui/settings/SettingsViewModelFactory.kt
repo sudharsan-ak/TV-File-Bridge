@@ -16,6 +16,13 @@ class SettingsViewModelFactory(private val container: AppContainer) : ViewModelP
             container.tvCompanionInstaller,
             container.wakeScheduleStore,
             container.wakeAlarmScheduler,
+            com.tvfilebridge.app.connection.TvReconnector(
+                container.connectionManager,
+                container.deviceStore,
+                container.pcDiscovery,
+                container.sonyAuthStore,
+            ),
+            container.sonyAuthStore,
         ) as T
     }
 }

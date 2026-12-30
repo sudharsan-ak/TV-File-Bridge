@@ -40,6 +40,9 @@ public class PairedDevice
     public string Id { get; set; } = Guid.NewGuid().ToString();
     public string DeviceName { get; set; } = "";
     public string IpAddress { get; set; } = "";
+    // The phone's permanent ID, null until it has sent one. Once known, it
+    // is what identifies the phone and IpAddress is just where it was last seen.
+    public string? PhoneId { get; set; }
     public DateTime PairedAt { get; set; } = DateTime.Now;
     public DateTime? LastSeenAt { get; set; }
     // Only one paired phone can be primary at a time - it's the target for
@@ -68,6 +71,9 @@ public class SavedTv
     public string Host { get; set; } = "";
     public int Port { get; set; } = 5555;
 
+    /// <summary>Recorded on each connect, finds the TV again after its IP changes.</summary>
+    public string? MacAddress { get; set; }
+
     // Live-only, never persisted - recomputed each time the Devices page
     // refreshes from whichever TV TvAdbClient currently holds a session for.
     [JsonIgnore]
@@ -78,6 +84,9 @@ public class AppSettings
 {
     public int Port { get; set; } = 58821;
     public string DeviceName { get; set; } = Environment.MachineName;
+    // This PC's permanent ID, sent with every message so phones can find it
+    // again whatever its IP. Filled in by SettingsStore on first run.
+    public string DeviceId { get; set; } = "";
     public int MaxHistoryItems { get; set; } = 20;
     public bool LaunchAtStartup { get; set; } = true;
     public List<PairedDevice> PairedDevices { get; set; } = new();

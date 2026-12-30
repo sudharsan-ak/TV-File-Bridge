@@ -20,6 +20,7 @@ public class PushHeader
 {
     public string Type { get; set; } = ""; // "text", "image", "file", or one of the pc_* browse-request types
     public string DeviceName { get; set; } = "";
+    public string? DeviceId { get; set; }
     public string? Text { get; set; }
     public int ImageByteLength { get; set; }
     public string? FileName { get; set; }
@@ -132,11 +133,19 @@ public class ClipboardServer
                 // the user the way a real first-time pairing request does.
                 if (header.Type == "whoami")
                 {
-                    await WriteResponseAsync(stream, _settingsStore.Settings.DeviceName, token);
+                    // A phone that sends an ID can read the PC's back, older
+                    // ones expect the bare name.
+                    var hasId = !string.IsNullOrEmpty(header.DeviceId);
+                    if (hasId) FindPaired(remoteIp, header.DeviceId);
+                    var reply = hasId
+                        ? JsonSerializer.Serialize(new { name = _settingsStore.Settings.DeviceName, id = _settingsStore.Settings.DeviceId })
+                        : _settingsStore.Settings.DeviceName;
+                    await WriteResponseAsync(stream, reply, token);
                     return;
                 }
 
-                var isPaired = _settingsStore.Settings.PairedDevices.Any(d => d.IpAddress == remoteIp);
+                var device = FindPaired(remoteIp, header.DeviceId);
+                var isPaired = device != null;
                 Console.WriteLine($"[ClipboardServer] remoteIp={remoteIp} isPaired={isPaired} headerDeviceName='{header.DeviceName}'");
                 if (!isPaired)
                 {
@@ -151,6 +160,7 @@ public class ClipboardServer
                     {
                         DeviceName = header.DeviceName,
                         IpAddress = remoteIp,
+                        PhoneId = header.DeviceId,
                         LastSeenAt = DateTime.Now,
                     });
                     _settingsStore.Save();
@@ -158,8 +168,7 @@ public class ClipboardServer
                 }
                 else
                 {
-                    var device = _settingsStore.Settings.PairedDevices.First(d => d.IpAddress == remoteIp);
-                    device.LastSeenAt = DateTime.Now;
+                    device!.LastSeenAt = DateTime.Now;
                     // Only fill in the name if it's currently blank (e.g. a
                     // device paired during the earlier connection-reset bug,
                     // before deserialization was fixed) - never overwrite a
@@ -245,6 +254,35 @@ public class ClipboardServer
         // field silently came through as its default/empty value.
         var options = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
         return JsonSerializer.Deserialize<PushHeader>(json, options);
+    }
+
+    /// <summary>
+    /// The paired phone a message came from, or null for one that isn't
+    /// paired. Matched by ID, which also moves its saved IP to wherever it is
+    /// now. The IP alone only counts for a phone with no ID on file yet (it is
+    /// recorded then, so existing pairings carry over) or an app too old to
+    /// send one.
+    /// </summary>
+    private PairedDevice? FindPaired(string remoteIp, string? phoneId)
+    {
+        var paired = _settingsStore.Settings.PairedDevices;
+        if (string.IsNullOrEmpty(phoneId)) return paired.FirstOrDefault(d => d.IpAddress == remoteIp);
+
+        var device = paired.FirstOrDefault(d => d.PhoneId == phoneId);
+        if (device != null)
+        {
+            if (device.IpAddress == remoteIp) return device;
+            device.IpAddress = remoteIp;
+        }
+        else
+        {
+            device = paired.FirstOrDefault(d => d.IpAddress == remoteIp && d.PhoneId == null);
+            if (device == null) return null;
+            device.PhoneId = phoneId;
+        }
+
+        _settingsStore.Save();
+        return device;
     }
 
     /// <summary>

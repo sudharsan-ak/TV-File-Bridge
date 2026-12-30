@@ -22,6 +22,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Circle
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Tv
@@ -162,6 +163,7 @@ private fun WhatsMyIpCard(container: AppContainer, modifier: Modifier = Modifier
 private fun DevicesTab(viewModel: SettingsViewModel, modifier: Modifier = Modifier) {
     val uiState by viewModel.uiState.collectAsState()
     var showAddDialog by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf<SavedDevice?>(null) }
 
     Scaffold(
         modifier = modifier.fillMaxWidth(),
@@ -210,11 +212,23 @@ private fun DevicesTab(viewModel: SettingsViewModel, modifier: Modifier = Modifi
                         onConnect = { viewModel.connectTo(device) },
                         onDisconnect = { viewModel.disconnect(device.id) },
                         onSetActive = { viewModel.setActive(device.id) },
+                        onEdit = { editing = device },
                         onDelete = { viewModel.deleteDevice(device.id) },
                     )
                 }
             }
         }
+    }
+
+    editing?.let { device ->
+        EditTvDialog(
+            device = device,
+            onDismiss = { editing = null },
+            onSave = { name, host, port ->
+                viewModel.editDevice(device, name, host, port)
+                editing = null
+            },
+        )
     }
 
     if (showAddDialog) {
@@ -391,6 +405,33 @@ private fun QuickSettingsTileCard(modifier: Modifier = Modifier) {
 }
 
 @Composable
+private fun EditTvDialog(device: SavedDevice, onDismiss: () -> Unit, onSave: (String, String, Int) -> Unit) {
+    var name by remember { mutableStateOf(device.name) }
+    var host by remember { mutableStateOf(device.host) }
+    var port by remember { mutableStateOf(device.port.toString()) }
+    val portNumber = port.toIntOrNull()?.takeIf { it in 1..65535 }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Edit TV") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                androidx.compose.material3.OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Name") }, singleLine = true)
+                androidx.compose.material3.OutlinedTextField(value = host, onValueChange = { host = it }, label = { Text("IP address") }, singleLine = true)
+                androidx.compose.material3.OutlinedTextField(value = port, onValueChange = { port = it }, label = { Text("Port") }, singleLine = true)
+            }
+        },
+        confirmButton = {
+            androidx.compose.material3.TextButton(
+                enabled = name.isNotBlank() && host.isNotBlank() && portNumber != null,
+                onClick = { onSave(name.trim(), host.trim(), portNumber!!) },
+            ) { Text("Save") }
+        },
+        dismissButton = { androidx.compose.material3.TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+@Composable
 private fun DeviceCard(
     device: SavedDevice,
     isActive: Boolean,
@@ -398,6 +439,7 @@ private fun DeviceCard(
     onConnect: () -> Unit,
     onDisconnect: () -> Unit,
     onSetActive: () -> Unit,
+    onEdit: () -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -427,6 +469,9 @@ private fun DeviceCard(
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                }
+                IconButton(onClick = onEdit) {
+                    Icon(Icons.Filled.Edit, contentDescription = "Edit", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 IconButton(onClick = onDelete) {
                     Icon(Icons.Filled.Delete, contentDescription = "Delete", tint = MaterialTheme.colorScheme.onSurfaceVariant)

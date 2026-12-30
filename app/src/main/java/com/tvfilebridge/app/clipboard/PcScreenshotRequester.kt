@@ -7,6 +7,8 @@ import android.util.Log
 import com.tvfilebridge.app.remote.ScreenshotSaveHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -20,10 +22,12 @@ import java.util.Locale
 
 private const val TAG = "PcScreenshotRequester"
 
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 private data class ScreenshotRequestHeader(
     val type: String = "screenshot_request",
     val deviceName: String,
+    @EncodeDefault val deviceId: String = DeviceIdentity.id,
 )
 
 /**

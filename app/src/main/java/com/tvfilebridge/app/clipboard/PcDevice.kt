@@ -18,4 +18,7 @@ data class PcDevice(
     // falls back to [name] for those, matching the old (renaming-sensitive)
     // behavior until the device is re-added or this gets backfilled.
     val identityName: String? = null,
+    // The PC's permanent ID, learned on first contact. Once known it is the
+    // only thing matched on, names are for PCs that haven't sent one.
+    val pcId: String? = null,
 )

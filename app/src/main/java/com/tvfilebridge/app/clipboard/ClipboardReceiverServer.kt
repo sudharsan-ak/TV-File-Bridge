@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.Json
 import java.io.File
@@ -42,6 +43,7 @@ private const val STREAM_CHUNK_SIZE = 64 * 1024
 private data class IncomingPushHeader(
     val type: String, // "text", "image", "file", "install-apk", or "folder-start"/"folder-file"/"folder-end"
     val deviceName: String = "",
+    val deviceId: String? = null,
     val text: String? = null,
     val imageByteLength: Int = 0,
     val fileName: String? = null,
@@ -65,6 +67,7 @@ class ClipboardReceiverServer(
     private val receivedFilesFolderStore: ReceivedFilesFolderStore,
     private val clipboardSendLog: ClipboardSendLog,
     private val receivedFileTransferManager: ReceivedFileTransferManager,
+    private val pcDeviceStore: PcDeviceStore,
 ) {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -122,6 +125,7 @@ class ClipboardReceiverServer(
                 // only needs finding/creating once per batch instead of once
                 // per file.
                 var folderState: FolderReceiveState? = null
+                var reply = "ok"
                 while (true) {
                     val lengthBytes = ByteArray(4)
                     if (!readExact(input, lengthBytes)) break
@@ -132,11 +136,23 @@ class ClipboardReceiverServer(
                     if (!readExact(input, headerBytes)) break
                     val header = json.decodeFromString<IncomingPushHeader>(String(headerBytes, Charsets.UTF_8))
 
+                    // Alongside the transfer, not ahead of it.
+                    if (folderState == null) {
+                        val sender = socket.inetAddress.hostAddress.orEmpty()
+                        scope.launch { PcConnectionResolver.adoptAddress(sender, header.deviceName, header.deviceId, pcDeviceStore) }
+                    }
+
+                    // A PC checking who is at this address, or searching for this phone.
+                    if (header.type == "whoami") {
+                        reply = json.encodeToString(PcIdentity(Build.MODEL ?: "Android phone", DeviceIdentity.id))
+                        break
+                    }
+
                     val shouldContinue = handleMessage(header, input, folderState) { folderState = it }
                     if (!shouldContinue) break
                 }
 
-                val responseBytes = "ok".toByteArray(Charsets.UTF_8)
+                val responseBytes = reply.toByteArray(Charsets.UTF_8)
                 output.write(ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(responseBytes.size).array())
                 output.write(responseBytes)
                 output.flush()

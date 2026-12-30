@@ -2,7 +2,10 @@ package com.tvfilebridge.app.clipboard
 
 import android.os.Build
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -13,8 +16,13 @@ import java.net.Socket
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
-private data class WhoamiHeader(val type: String = "whoami", val deviceName: String)
+private data class WhoamiHeader(
+    val type: String = "whoami",
+    val deviceName: String,
+    @EncodeDefault val deviceId: String = DeviceIdentity.id,
+)
 
 private const val WHOAMI_TIMEOUT_MS = 800
 // encodeDefaults = true is required here - kotlinx.serialization's default
@@ -50,59 +58,82 @@ fun connectSocket(host: String, port: Int, timeoutMs: Int = CONNECT_TIMEOUT_MS):
     return socket
 }
 
+/** What a PC says about itself. [id] is null from a PC Companion too old to have one. */
+@Serializable
+data class PcIdentity(val name: String, val id: String? = null)
+
 /**
- * Shared by every phone-side PC client (ClipboardBridge, PcFileRepository,
- * PcFileTransferManager, PcScreenshotRequester) - a saved PcDevice's IP can
- * go stale when DHCP reassigns the PC's address, and without this the only
- * recovery was Forget + re-scan + re-add by hand. resolve() tries the saved
- * host first (the fast path that works almost always), and only on failure
- * scans the LAN (PcDiscovery, same technique as TV discovery) and asks each
- * hit "whoami" - ClipboardServer answers that before pairing/approval, since
- * it only reveals this PC's configured name and a background rediscovery
- * probe shouldn't trigger the pairing popup. A name match updates
- * PcDeviceStore with the corrected host before returning, so every future
- * call (not just this one) uses the fixed IP - not just whichever call
- * happened to trigger the rediscovery.
+ * Shared by every phone-side PC client. A saved PC's IP is only the last place
+ * it was seen: resolve() checks that the same PC still answers there, and
+ * otherwise searches the subnet for it by its permanent ID (PcDiscovery plus a
+ * "whoami" to each hit). ClipboardServer answers whoami before pairing, so a
+ * background search never raises the approval popup.
  */
 object PcConnectionResolver {
 
-    suspend fun resolve(device: PcDevice, discovery: com.tvfilebridge.app.discovery.PcDiscovery, store: PcDeviceStore): PcDevice =
+    suspend fun resolve(
+        device: PcDevice,
+        discovery: com.tvfilebridge.app.discovery.PcDiscovery,
+        store: PcDeviceStore,
+        maxBlocks: Int = com.tvfilebridge.app.discovery.QUICK_SCAN_BLOCKS,
+    ): PcDevice =
         withContext(Dispatchers.IO) {
-            if (whoami(device.host, device.port) != null) return@withContext device
-
-            // Match against the PC's own stable identity (captured once at
-            // add time, immune to the user later renaming this device's
-            // display name on the phone) - falls back to [name] only for
-            // devices saved before identityName existed.
-            val targetIdentity = device.identityName ?: device.name
-            val candidates = discovery.scan()
-            for (candidate in candidates) {
-                if (whoami(candidate.host, device.port) == targetIdentity) {
-                    store.updateHost(device.id, candidate.host)
-                    return@withContext device.copy(host = candidate.host)
+            val here = whoami(device.host, device.port)
+            // A PC without a saved ID is taken at its saved address, as before.
+            if (here != null && (device.pcId == null || here.id == null || here.id == device.pcId)) {
+                if (device.pcId == null && here.id != null && here.name == device.savedName) {
+                    store.setPcId(device.id, here.id)
                 }
+                return@withContext device
             }
-            device
+
+            var found: Pair<String, PcIdentity>? = null
+            discovery.scan(hintHost = device.host, port = device.port, maxBlocks = maxBlocks) { hits ->
+                found = hits.firstNotNullOfOrNull { hit ->
+                    whoami(hit.host, device.port)?.takeIf { device.isSamePc(it) }?.let { hit.host to it }
+                }
+                found != null
+            }
+            val (host, identity) = found ?: return@withContext device
+            store.updateHost(device.id, host)
+            identity.id?.let { store.setPcId(device.id, it) }
+            device.copy(host = host, pcId = identity.id ?: device.pcId)
         }
 
     /**
-     * Public so the Add PC flow can capture a device's identityName at save
-     * time - the one thing that needs to happen exactly once, before a
-     * user-editable display name has a chance to diverge from the PC's own
-     * actual configured name.
-     *
-     * Socket(host, port)'s single-arg constructor connects immediately using
-     * the platform's own default TCP connect timeout - tens of seconds, way
-     * past WHOAMI_TIMEOUT_MS - and soTimeout only governs read timeouts
-     * *after* a connection is already established, not the connect step
-     * itself. Against a genuinely unreachable stale IP (the exact case this
-     * whole rediscovery exists for), that meant whoami() could silently hang
-     * for a long time before ever failing, so rediscovery effectively never
-     * ran in any timeframe a user would wait around for. Socket() + an
-     * explicit connect(..., timeoutMs) actually bounds the connect attempt
-     * itself.
+     * For a message arriving FROM a PC: its address is right there, so no scan
+     * is needed. The message is only a hint, a saved PC is moved after the
+     * sender answers whoami as that PC.
      */
-    fun whoami(host: String, port: Int): String? = runCatching {
+    suspend fun adoptAddress(senderHost: String, senderName: String, senderId: String?, store: PcDeviceStore) =
+        withContext(Dispatchers.IO) {
+            val candidates = store.devices.first().filter {
+                if (it.pcId != null) it.pcId == senderId && it.host != senderHost
+                else it.savedName == senderName && (senderId != null || it.host != senderHost)
+            }
+            for (device in candidates) {
+                val sender = whoami(senderHost, device.port) ?: continue
+                if (!device.isSamePc(sender)) continue
+                // Without an ID on file, don't abandon an address that still works.
+                if (device.pcId == null && device.host != senderHost && whoami(device.host, device.port) != null) continue
+                store.updateHost(device.id, senderHost)
+                sender.id?.let { store.setPcId(device.id, it) }
+            }
+        }
+
+    // The PC's own name, captured at add time, so renaming the device on the
+    // phone doesn't break matching. [name] covers devices saved before that.
+    private val PcDevice.savedName: String get() = identityName ?: name
+
+    private fun PcDevice.isSamePc(other: PcIdentity): Boolean =
+        if (pcId != null && other.id != null) pcId == other.id else other.name == savedName
+
+    /**
+     * Also used when a PC is added or edited, to record its name and ID.
+     * connect() takes an explicit timeout, the platform default would stall on
+     * a stale address for far longer than anyone waits.
+     */
+    fun whoami(host: String, port: Int): PcIdentity? = runCatching {
         Socket().use { socket ->
             socket.connect(InetSocketAddress(host, port), WHOAMI_TIMEOUT_MS)
             socket.soTimeout = WHOAMI_TIMEOUT_MS
@@ -121,7 +152,11 @@ object PcConnectionResolver {
             if (length <= 0 || length > 1_000_000) return@runCatching null
             val bytes = ByteArray(length)
             input.readFully(bytes)
-            String(bytes, Charsets.UTF_8)
+            parseIdentity(String(bytes, Charsets.UTF_8))
         }
     }.getOrNull()
+
+    // Older PC Companions answer with the bare name.
+    private fun parseIdentity(reply: String): PcIdentity =
+        if (reply.startsWith("{")) json.decodeFromString<PcIdentity>(reply) else PcIdentity(reply)
 }

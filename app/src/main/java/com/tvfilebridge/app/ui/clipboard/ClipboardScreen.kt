@@ -65,6 +65,7 @@ import com.tvfilebridge.app.clipboard.PcDevice
 import com.tvfilebridge.app.clipboard.PushResult
 import com.tvfilebridge.app.ui.nav.AppHeader
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
@@ -284,7 +285,7 @@ private fun DevicesSection(container: AppContainer) {
         return
     }
 
-    var deviceToRename by remember { mutableStateOf<PcDevice?>(null) }
+    var deviceToEdit by remember { mutableStateOf<PcDevice?>(null) }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -297,7 +298,7 @@ private fun DevicesSection(container: AppContainer) {
             PcDeviceRow(
                 device = device,
                 isReconnecting = isReconnecting,
-                onRename = { deviceToRename = device },
+                onEdit = { deviceToEdit = device },
                 onDelete = { scope.launch { container.pcDeviceStore.deleteDevice(device.id) } },
                 onTogglePrimary = {
                     scope.launch {
@@ -313,9 +314,11 @@ private fun DevicesSection(container: AppContainer) {
                     scope.launch {
                         val result = container.clipboardBridge.ping(device)
                         isReconnecting = false
+                        // Reconnect may have just moved it to a new address.
+                        val host = container.pcDeviceStore.devices.first().firstOrNull { it.id == device.id }?.host ?: device.host
                         val message = when (result) {
-                            is PushResult.Success -> "Reconnected - ${device.name} is reachable."
-                            is PushResult.Failed -> "Couldn't reach ${device.name}. Make sure PC Companion is running and on the same Wi-Fi."
+                            is PushResult.Success -> "Reconnected - ${device.name} is at $host."
+                            is PushResult.Failed -> "Couldn't find ${device.name}. Check PC Companion is running, or tap the pencil to enter its IP."
                         }
                         android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_LONG).show()
                     }
@@ -324,11 +327,11 @@ private fun DevicesSection(container: AppContainer) {
         }
     }
 
-    deviceToRename?.let { device ->
-        RenamePcDeviceDialog(
+    deviceToEdit?.let { device ->
+        EditPcDeviceDialog(
             container = container,
             device = device,
-            onDismiss = { deviceToRename = null },
+            onDismiss = { deviceToEdit = null },
         )
     }
 }
@@ -337,7 +340,7 @@ private fun DevicesSection(container: AppContainer) {
 private fun PcDeviceRow(
     device: PcDevice,
     isReconnecting: Boolean,
-    onRename: () -> Unit,
+    onEdit: () -> Unit,
     onDelete: () -> Unit,
     onTogglePrimary: () -> Unit,
     onReconnect: () -> Unit,
@@ -384,8 +387,8 @@ private fun PcDeviceRow(
                     Icon(Icons.Filled.Refresh, contentDescription = "Reconnect", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            IconButton(onClick = onRename) {
-                Icon(Icons.Filled.Edit, contentDescription = "Rename", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            IconButton(onClick = onEdit) {
+                Icon(Icons.Filled.Edit, contentDescription = "Edit", tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             IconButton(onClick = onDelete) {
                 Icon(Icons.Filled.Delete, contentDescription = "Remove", tint = MaterialTheme.colorScheme.error)
@@ -395,31 +398,69 @@ private fun PcDeviceRow(
 }
 
 @Composable
-private fun RenamePcDeviceDialog(
+private fun EditPcDeviceDialog(
     container: AppContainer,
     device: PcDevice,
     onDismiss: () -> Unit,
 ) {
     var name by remember { mutableStateOf(device.name) }
+    var host by remember { mutableStateOf(device.host) }
+    var port by remember { mutableStateOf(device.port.toString()) }
     val scope = rememberCoroutineScope()
+    val portNumber = port.trim().toIntOrNull()?.takeIf { it in 1..65535 }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Rename PC") },
+        title = { Text("Edit PC") },
         text = {
-            OutlinedTextField(
-                value = name,
-                onValueChange = { name = it },
-                label = { Text("Name") },
-                modifier = Modifier.fillMaxWidth(),
-            )
+            Column {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Name") },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = host,
+                    onValueChange = { host = it },
+                    label = { Text("IP address") },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = port,
+                    onValueChange = { port = it },
+                    label = { Text("Port") },
+                    isError = portNumber == null,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
         },
         confirmButton = {
             TextButton(
+                enabled = host.isNotBlank() && portNumber != null,
                 onClick = {
-                    val finalName = name.trim().ifBlank { device.host }
+                    val newHost = host.trim()
+                    val newPort = portNumber ?: device.port
                     scope.launch {
-                        container.pcDeviceStore.renameDevice(device.id, finalName)
+                        // A new address may be a different PC, so take its own
+                        // name for later matching. Keep the old one if it isn't
+                        // answering right now.
+                        val moved = newHost != device.host || newPort != device.port
+                        val identity = if (moved) {
+                            withContext(Dispatchers.IO) { PcConnectionResolver.whoami(newHost, newPort) }
+                        } else {
+                            null
+                        }
+                        container.pcDeviceStore.updateDevice(
+                            id = device.id,
+                            name = name.trim().ifBlank { newHost },
+                            host = newHost,
+                            port = newPort,
+                            identityName = identity?.name ?: device.identityName,
+                            pcId = identity?.id ?: device.pcId,
+                        )
                         onDismiss()
                     }
                 },
@@ -448,7 +489,12 @@ private fun AddPcDeviceDialog(
     fun scan() {
         scope.launch {
             isScanning = true
-            results = container.pcDiscovery.scan()
+            results = emptyList()
+            // Listed as they are found, a wide subnet takes a while to finish.
+            container.pcDiscovery.scan { hits ->
+                results = results + hits
+                false
+            }
             isScanning = false
             hasScanned = true
         }
@@ -476,7 +522,7 @@ private fun AddPcDeviceDialog(
                 }
                 Spacer(Modifier.height(4.dp))
                 when {
-                    isScanning ->
+                    isScanning && results.isEmpty() ->
                         Text(
                             "Scanning your Wi-Fi network for PC Companion…",
                             style = MaterialTheme.typography.bodyMedium,
@@ -552,10 +598,10 @@ private fun AddPcDeviceDialog(
                             // matches against later, deliberately independent
                             // of finalName (which the user can freely rename
                             // afterward without breaking rediscovery).
-                            val identityName = withContext(Dispatchers.IO) {
+                            val identity = withContext(Dispatchers.IO) {
                                 PcConnectionResolver.whoami(host.trim(), portInt)
                             }
-                            container.pcDeviceStore.addDevice(finalName, host.trim(), portInt, identityName)
+                            container.pcDeviceStore.addDevice(finalName, host.trim(), portInt, identity?.name, identity?.id)
                             onDismiss()
                         }
                     }

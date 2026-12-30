@@ -292,21 +292,17 @@ public class ClipboardWatcher : IDisposable
     /// Sends a no-op "ping" push and waits for the phone's ack - used by the
     /// Reconnect action to test reachability without touching the phone's
     /// clipboard. ClipboardReceiverServer's type switch has no "ping" case,
-    /// but its fallback still writes the "ok" response after the switch, so
-    /// no phone-side change was needed for this to already work.
+    /// but its fallback still writes the "ok" response after the switch.
     /// </summary>
-    public async Task<bool> PingAsync(PairedDevice device, int timeoutMs = 5000)
+    public async Task<bool> PingAsync(PairedDevice device, bool searchWholeNetwork = false, int timeoutMs = 5000)
     {
         try
         {
-            using var client = new TcpClient();
-            var connectTask = client.ConnectAsync(device.IpAddress, PhoneReceiverPort);
-            if (await Task.WhenAny(connectTask, Task.Delay(timeoutMs)) != connectTask) return false;
-            await connectTask;
+            using var client = await ConnectToPhoneAsync(device, searchWholeNetwork: searchWholeNetwork);
 
             var stream = client.GetStream();
             stream.ReadTimeout = timeoutMs;
-            var header = JsonSerializer.Serialize(new { type = "ping", deviceName = _settingsStore.Settings.DeviceName });
+            var header = JsonSerializer.Serialize(new { type = "ping", deviceName = _settingsStore.Settings.DeviceName, deviceId = _settingsStore.Settings.DeviceId });
             await WriteFramedAsync(stream, header);
 
             var lengthBytes = new byte[4];
@@ -320,6 +316,89 @@ public class ClipboardWatcher : IDisposable
         {
             Console.WriteLine($"[ClipboardWatcher] ping failed: {ex.Message}");
             return false;
+        }
+    }
+
+    /// <summary>
+    /// Connects to a paired phone wherever it is now. The saved IP is tried
+    /// first; if nothing answers there, or a different phone does, the network
+    /// is searched for this phone's ID and the saved IP updated. A phone with
+    /// no ID on file can only be reached at its saved IP.
+    /// </summary>
+    private async Task<TcpClient> ConnectToPhoneAsync(PairedDevice device, CancellationToken cancellationToken = default, bool searchWholeNetwork = false)
+    {
+        Exception? unreachable = null;
+        try
+        {
+            using var probe = await ConnectWithRetryAsync(device.IpAddress, PhoneReceiverPort, cancellationToken);
+            var id = await AskPhoneIdAsync(probe, cancellationToken);
+            if (device.PhoneId == null && id != null)
+            {
+                device.PhoneId = id;
+                _settingsStore.Save();
+            }
+            // No ID in the reply means an older phone app, take it as before.
+            if (id == null || id == device.PhoneId) return await ConnectWithRetryAsync(device.IpAddress, PhoneReceiverPort, cancellationToken);
+        }
+        catch (Exception ex) when (ex is SocketException or IOException)
+        {
+            unreachable = ex;
+        }
+
+        var found = device.PhoneId == null ? null : await PhoneFinder.FindAsync(
+            device.IpAddress,
+            PhoneReceiverPort,
+            async host => await PhoneIdAtAsync(host, cancellationToken) == device.PhoneId,
+            searchWholeNetwork ? int.MaxValue : PhoneFinder.QuickBlocks,
+            cancellationToken);
+        if (found == null) throw unreachable ?? new IOException("A different device is at this phone's last address, and the phone wasn't found on the network.");
+
+        device.IpAddress = found;
+        _settingsStore.Save();
+        return await ConnectWithRetryAsync(found, PhoneReceiverPort, cancellationToken);
+    }
+
+    private async Task<string?> PhoneIdAtAsync(string host, CancellationToken cancellationToken)
+    {
+        try
+        {
+            using var client = new TcpClient();
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(2000);
+            await client.ConnectAsync(host, PhoneReceiverPort, timeout.Token);
+            return await AskPhoneIdAsync(client, timeout.Token);
+        }
+        catch (Exception ex) when (ex is SocketException or IOException || (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested))
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Sends "whoami" on an open connection. Null if the phone app is too old to answer with an ID.</summary>
+    private async Task<string?> AskPhoneIdAsync(TcpClient client, CancellationToken cancellationToken)
+    {
+        var stream = client.GetStream();
+        await WriteFramedAsync(stream, JsonSerializer.Serialize(new { type = "whoami", deviceName = _settingsStore.Settings.DeviceName, deviceId = _settingsStore.Settings.DeviceId }));
+
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(5000);
+        try
+        {
+            var length = new byte[4];
+            await stream.ReadExactlyAsync(length, timeout.Token);
+            var size = BitConverter.ToInt32(length, 0);
+            if (size is <= 0 or > 1_000_000) return null;
+            var body = new byte[size];
+            await stream.ReadExactlyAsync(body, timeout.Token);
+
+            var reply = Encoding.UTF8.GetString(body);
+            if (!reply.StartsWith('{')) return null;
+            using var document = JsonDocument.Parse(reply);
+            return document.RootElement.TryGetProperty("id", out var id) ? id.GetString() : null;
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return null;
         }
     }
 
@@ -373,10 +452,10 @@ public class ClipboardWatcher : IDisposable
     {
         try
         {
-            using var client = await ConnectWithRetryAsync(device.IpAddress, PhoneReceiverPort);
+            using var client = await ConnectToPhoneAsync(device);
             var stream = client.GetStream();
 
-            var header = JsonSerializer.Serialize(new { type = "text", deviceName = _settingsStore.Settings.DeviceName, text });
+            var header = JsonSerializer.Serialize(new { type = "text", deviceName = _settingsStore.Settings.DeviceName, deviceId = _settingsStore.Settings.DeviceId, text });
             await WriteFramedAsync(stream, header);
             Console.WriteLine("[ClipboardWatcher] text push succeeded");
             _historyStore.Add(new ClipboardHistoryItem
@@ -400,13 +479,13 @@ public class ClipboardWatcher : IDisposable
     {
         try
         {
-            using var client = await ConnectWithRetryAsync(device.IpAddress, PhoneReceiverPort);
+            using var client = await ConnectToPhoneAsync(device);
             var stream = client.GetStream();
 
             var header = JsonSerializer.Serialize(new
             {
                 type = "image",
-                deviceName = _settingsStore.Settings.DeviceName,
+                deviceName = _settingsStore.Settings.DeviceName, deviceId = _settingsStore.Settings.DeviceId,
                 imageByteLength = imageBytes.Length,
             });
             await WriteFramedAsync(stream, header);
@@ -448,13 +527,13 @@ public class ClipboardWatcher : IDisposable
 
         try
         {
-            using var client = await ConnectWithRetryAsync(device.IpAddress, PhoneReceiverPort, cancellationToken);
+            using var client = await ConnectToPhoneAsync(device, cancellationToken);
             var stream = client.GetStream();
 
             var header = JsonSerializer.Serialize(new
             {
                 type = "install-apk",
-                deviceName = _settingsStore.Settings.DeviceName,
+                deviceName = _settingsStore.Settings.DeviceName, deviceId = _settingsStore.Settings.DeviceId,
                 fileName,
                 fileByteLength = fileLength,
             });
@@ -502,13 +581,13 @@ public class ClipboardWatcher : IDisposable
 
         try
         {
-            using var client = await ConnectWithRetryAsync(device.IpAddress, PhoneReceiverPort, cancellationToken);
+            using var client = await ConnectToPhoneAsync(device, cancellationToken);
             var stream = client.GetStream();
 
             var header = JsonSerializer.Serialize(new
             {
                 type = "file",
-                deviceName = _settingsStore.Settings.DeviceName,
+                deviceName = _settingsStore.Settings.DeviceName, deviceId = _settingsStore.Settings.DeviceId,
                 fileName,
                 fileByteLength = fileLength,
             });
@@ -597,13 +676,13 @@ public class ClipboardWatcher : IDisposable
 
         try
         {
-            using var client = await ConnectWithRetryAsync(device.IpAddress, PhoneReceiverPort, cancellationToken);
+            using var client = await ConnectToPhoneAsync(device, cancellationToken);
             var stream = client.GetStream();
 
             var startHeader = JsonSerializer.Serialize(new
             {
                 type = "folder-start",
-                deviceName = _settingsStore.Settings.DeviceName,
+                deviceName = _settingsStore.Settings.DeviceName, deviceId = _settingsStore.Settings.DeviceId,
                 fileName = folderName,
             });
             await WriteFramedAsync(stream, startHeader);
@@ -622,7 +701,7 @@ public class ClipboardWatcher : IDisposable
                 var fileHeader = JsonSerializer.Serialize(new
                 {
                     type = "folder-file",
-                    deviceName = _settingsStore.Settings.DeviceName,
+                    deviceName = _settingsStore.Settings.DeviceName, deviceId = _settingsStore.Settings.DeviceId,
                     fileName = relativePath,
                     fileByteLength = fileLength,
                 });
@@ -643,7 +722,7 @@ public class ClipboardWatcher : IDisposable
             var endHeader = JsonSerializer.Serialize(new
             {
                 type = "folder-end",
-                deviceName = _settingsStore.Settings.DeviceName,
+                deviceName = _settingsStore.Settings.DeviceName, deviceId = _settingsStore.Settings.DeviceId,
                 fileName = folderName,
             });
             await WriteFramedAsync(stream, endHeader);
